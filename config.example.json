@@ -1,0 +1,11 @@
+{
+  "data": "D:\\AIStudio\\StorageGuardian",
+  "quick": ["%LOCALAPPDATA%", "%USERPROFILE%\\Downloads", "D:\\Codex", "D:\\AIStudio\\Cache"],
+  "repos": ["E:\\YilenaCode"],
+  "expected": {"TEMP":"D:\\AIStudio\\Cache","TMP":"D:\\AIStudio\\Cache","HF_HOME":"D:\\AIStudio\\Cache","OLLAMA_MODELS":"D:\\AIStudio\\Cache","CODEX_HOME":"D:\\Codex","PIP_CACHE_DIR":"D:\\AIStudio\\Cache","npm_config_cache":"D:\\AIStudio\\Cache","GRADLE_USER_HOME":"D:\\AIStudio\\Cache","UV_CACHE_DIR":"D:\\AIStudio\\Cache","PLAYWRIGHT_BROWSERS_PATH":"D:\\AIStudio\\Cache"},
+  "locations": ["%USERPROFILE%\\.codex\\worktrees","%USERPROFILE%\\.ollama\\models","%LOCALAPPDATA%\\Docker","E:\\AI\\ComfyUI_windows_portable\\ComfyUI\\models"],
+  "budgetGiB": {"D:\\AIStudio\\Cache":60},
+  "growthGiB":10, "freeGiB":20, "freeRatio":0.1,
+  "largeMiB":512, "staleDays":90, "stallDays":3,
+  "pauseMs":2, "rules": {}
+}
