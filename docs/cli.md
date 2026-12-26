@@ -1,0 +1,30 @@
+# 命令与存储模型
+
+以下示例省略 `python -B guardian.py`。含空格的路径用引号。以 `--config 路径` 传入 UTF-8 JSON，顶层键覆盖示例配置。只使用可信、普通本地目录。data 控制业务库和导出位置，保护库固定使用安装默认根，避免切换配置丢失保护。个人配置请命名为 config.json 并留在本机。
+
+## 采集与查询
+
+- `scan --all` 扫描已挂载固定盘符。`scan C:\ D:\Codex` 可指定多个不重叠的根。无参数或 --quick 使用 quick。`--timeout 1800` 按秒设置协作超时，Ctrl+C 取消。系统调用阻塞时须等待返回。单线程每 128 个目录暂停 pauseMs，进度输出至 stderr。
+- `history` 列出快照，`history --scan 1` 查看所有缺口。history 后可用 review、keep、plan、approved、audit 查事件。只有 approved 而无 audit 时视为未决，不得重试执行。
+- `diff --old 2 --scan 3` 比较同范围快照。用 `--days 1` 或 `--days 7` 找截止点之前最近基线。`--since 2026-12-01 --until 2026-12-20T23:59:59` 使用本地时间，结束点选不晚于该时间的最近扫描。基线不足时报错。消失指不再可见，不能证明已删除。目录变化受缺口和硬链接归属影响。
+- `largest --type dir|file|growth`、`diff` 可结合 --under、--top。diff 按变化绝对值排序。growth 取正增长。diagnose 和 candidates 提供全量证据。已知类型目录、长期未修改文件通常从 32 MiB 起筛选，largeMiB 控制大文件。规则键使用 Windows 路径通配符，值是类别。growthGiB 按真实两次观测的区间触发，每日巡检时近似每日增长。
+- `report --scan 1 --with-git` 新建或复用同摘要的 Markdown、JSON 和 .items.json。默认返回前 20 项，完整文件不截断。可通过 `--compare 文件1 文件2` 仅对明确指定的文件读取内容比对 SHA-256。daily 自动扫描重点范围、比较上一次同范围记录、枚举关联树、导出报告。Git 是生成报告当时的实时状态。
+- `detail 3 --report H` 与 `keep 3 5 --report H` 使用完整报告摘要 H。保留匹配路径、身份、大小、修改时间及分类。记录一直有效至指纹变化。保护和审批见[安全设计](security.md)。
+
+## JSON 契约 v1
+
+追加 --json，stdout 为单个 JSON 对象。成功返回 `{"version":1,"ok":true,"data":...}`，参数或运行错误返回 `{"version":1,"ok":false,"error":{"type":"...","message":"..."}}`。apply 仅限交互终端，不支持 JSON 输入或自动确认。退出码 0 表示命令完成，2 表示参数、数据或执行错误，3 表示权限或审批拒绝，4 表示审计中存在失败，130 表示中断。成功仍需检查 issues、error 与 unknown 状态。
+
+| data | 主要字段 |
+|---|---|
+|scan|id 为整数，previous 为整数或 null，stamp 为 Unix 秒，roots 映射到逻辑字节、分配字节和去重文件数三元组，issues 为数量，gap 为卷差额|
+|diff、largest|scan、previous、items 和 volumeDelta。delta 为有符号分配变化，未知为 null，logicalDelta 为文件逻辑变化|
+|report、daily|report 为 64 位十六进制摘要，items 为候选数组，count 含保留项，retained 为保留数，estimate 为分配上限，markdown 为绝对路径，worktrees 为实时附加树状态|
+|候选|id 从 1 起且仅在该报告有效，path、identity、category、impact、risk、evidence、recovery、mtime、allocated、eligible、estimate、kept。count 存在表示目录|
+|plan|plan 为摘要，items 为绑定范围，action 为操作，expires 为 Unix 秒|
+
+## 持久化
+
+guardian.db 的 scans 保存范围、采集时间、卷和缺口。dirs 主键为 scope、path、first，版本有效期为 [first,last)，last 为空表示当前。目录直接文件元数据以 zlib 压缩，逐目录比较后只写变化版本。每次仍完整枚举所选范围，未使用 USN 日志。events 追加审核、决定、计划与审计。policy.db 单独追加保护、身份观察与撤销事件。
+
+空库按 user_version 从 0 初始化至 1，拒绝未来版本。SQLite 写事务串行，锁等待 10 秒。中断后重开由回滚日志恢复，重新扫描，不续跑中断的删除。`check` 应返回两个 ok。`backup` 创建带时间戳的新目录并逐库在线备份，跨库非原子，建议暂停巡检和审批后进行。恢复前核验两库和最新保护事件。禁止直接用旧备份覆盖现有数据。报告和历史不自动淘汰。
