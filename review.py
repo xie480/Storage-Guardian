@@ -31,7 +31,7 @@ def duplicate_groups(paths):
     return [list(group.values()) for group in groups.values() if len(group) > 1]
 
 
-def review(db, cfg, policy, snap, old, duplicates=(), trees=()):
+def review(db, cfg, policy, snap, old, duplicates=(), trees=(), refs=None):
     """从同范围实测生成完整报告，排除保护对象及包含它们的目录。"""
     kept = {row["data"] for row in events(db, "keep")}
     findings = list(alerts(cfg, snap, old))
@@ -105,6 +105,21 @@ def review(db, cfg, policy, snap, old, duplicates=(), trees=()):
         eligible = (
             not folder and (partial or bytecode) and size > 0 and not r["attrs"] & 7
         )
+        references = refs.find(path) if refs else {}
+        if any(references.values()):
+            excluded.update(Path(path).parents)
+            findings.append(
+                dict(
+                    path=path,
+                    reason="应用引用，仅统计",
+                    references=references,
+                    allocated=size,
+                )
+            )
+            continue
+        if refs and refs.errors:
+            eligible = False
+            reason.append("引用索引不完整，只供审核")
         token = fingerprint(
             [path, r["identity"], r["logical"], size, r["mtime"], category, risk]
         )
@@ -129,6 +144,9 @@ def review(db, cfg, policy, snap, old, duplicates=(), trees=()):
         row["id"] = i
     report = dict(
         scan=snap["id"],
+        referenceCoverage=dict(jsonFiles=refs.count, errors=refs.errors)
+        if refs
+        else None,
         stamp=snap["stamp"],
         interval=old and snap["stamp"] - old["stamp"],
         volumeDelta={

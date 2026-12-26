@@ -39,6 +39,10 @@ class GuardianTests(unittest.TestCase):
         self.cfg = json.loads(CONFIG.read_text())
         self.cfg["pauseMs"] = 0
         self.cfg["reviewExclude"] = []
+        self.cfg["referenceRoots"] = []
+        processes = patch("references.powershell", return_value=[])
+        processes.start()
+        self.addCleanup(processes.stop)
         self.snap = scan(self.db, self.cfg, [self.root])
         self.report = review(
             self.db, self.cfg, Protection(self.policy), self.snap, None
@@ -224,6 +228,27 @@ class GuardianTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(PermissionError, "源文件"):
             guard_file(p, row, Protection(self.policy), self.cfg)
+
+    def test_new_reference(self):
+        """审批等待期间出现工作流引用，执行必须失败。"""
+        folder = self.root / "workflows"
+        folder.mkdir()
+        self.cfg["referenceRoots"] = [str(folder)]
+        obj = self.make_plan()
+        (folder / "current.json").write_text(json.dumps({"model": self.file.name}))
+        with patch("actions.consent"), patch("actions.operate") as operation:
+            result = apply(self.db, self.policy, self.cfg, obj["plan"])
+            self.assertIn("引用", result[0]["error"])
+            operation.assert_not_called()
+
+    def test_changed_config(self):
+        """换用其他保护配置不可消费现有计划。"""
+        obj = self.make_plan()
+        with patch("actions.consent") as confirm, self.assertRaises(PermissionError):
+            apply(
+                self.db, self.policy, self.cfg | {"reviewExclude": ["X"]}, obj["plan"]
+            )
+        confirm.assert_not_called()
 
     def test_duplicate(self):
         """只把内容一致且独立的文件归为重复组。"""

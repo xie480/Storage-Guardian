@@ -11,6 +11,9 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 - 只看上次用 history --scan N。大目录用 largest --under 绝对路径 --type dir。扫描可清理项用 scan --quick 和 report --scan N。工作树用 worktrees，检查 merged、exclusive、changes、locked、pids 和目标 HEAD。迁移检查用 compliance。
 - 引用报告完整摘要和候选序号。查看第 3 项用 detail 3 --report H。说明路径、内容推断、分配、影响、证据和恢复限制。保留用 keep 3 --report H。白名单先 detail 核对身份和路径，由用户明确范围与原因后运行 whitelist add 路径 --scope exact --reason 原因。保护目录树用 tree。不得代用户移除保护。
 
+- 扫描结果的 modes 标记每卷 USN 复用或回退原因，counts.reused 表示复用目录数。已有管理员证据时使用 reconcile 证据目录 二进制索引 --scan N。不得自行开启管理员诊断。引用追踪用 references 路径，核对 workflows、pids 和 errors，未命中不能证明无人使用。
+- 准备计划前调用 auth-status。Windows Hello 不可用时说明执行受阻，不得更换认证手段。审批拒绝记录可查 history denied。
+
 ## 计划
 
 仅对明确指定的当前报告、编号和动作执行 plan 3 5 --report H --action isolate 或 delete。隔离会使原路径失效，永久删除不可恢复。工作树必须单独 plan 绝对路径 --action git-remove。指出路径失效和继续编辑风险。未选、歧义、过期、范围变化均停止，不补选相似对象。

@@ -15,6 +15,7 @@ from disk import DELETE, K, READ_ATTR, chain, key, local, opened
 from environment import git, worktrees
 from protection import Protection, inventory
 from review import fetch, fingerprint
+from references import References
 from store import event, events
 
 TTL = 600
@@ -26,16 +27,25 @@ def consent(action, details):
     """展示完整范围并要求本机交互确认及 Windows Hello，当场失败即拒绝。"""
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise PermissionError("仅限本人在交互终端审批")
+    status = hello()
+    if status != "Available":
+        raise PermissionError("Windows Hello 不可用 " + status)
     digest = fingerprint(details)
     print(json.dumps(details, indent=2, ensure_ascii=False))
     phrase = action + " " + digest
     print("核对全部路径、引用和备份。永久删除和工作树移除不可撤销。")
     if input("确认已停用且无引用，请完整输入 " + phrase + "\n") != phrase:
         raise PermissionError("未确认范围")
-    exe = (
-        Path(os.environ["SystemRoot"])
-        / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    )
+    if hello(phrase) != "Verified":
+        raise PermissionError("Windows Hello 未验证，禁止执行")
+
+
+def hello(phrase="CheckAvailability"):
+    """从固定系统路径调用 WinRT，默认仅检查可用性，不触发审批。"""
+    system = c.create_unicode_buffer(32768)
+    if not K.GetSystemDirectoryW(system, len(system)):
+        raise c.WinError(c.get_last_error())
+    exe = Path(system.value) / "WindowsPowerShell/v1.0/powershell.exe"
     result = sp.run(
         [
             str(exe),
@@ -47,8 +57,9 @@ def consent(action, details):
         capture_output=True,
         timeout=120,
     )
-    if result.returncode or result.stdout.strip() != b"Verified":
-        raise PermissionError("Windows Hello 未验证，禁止执行")
+    if result.returncode:
+        raise PermissionError("Windows Hello 接口失败")
+    return result.stdout.strip().decode("ascii")
 
 
 def selected(report, ids):
@@ -186,10 +197,25 @@ def plan(db, cfg, protection, action, report=None, ids=None, path=None):
                 if action == "isolate":
                     row["destination"] = row["path"] + ".sg-held-" + row["token"][:12]
                     row["estimate"] = 0
-    obj = dict(action=action, report=report, items=rows, expires=time.time() + TTL)
+    References(cfg).require_clear(targets(rows))
+    obj = dict(
+        action=action,
+        report=report,
+        items=rows,
+        expires=time.time() + TTL,
+        config=fingerprint(cfg),
+    )
     obj["plan"] = fingerprint(obj)
     event(db, "plan", obj)
     return obj
+
+
+def targets(rows):
+    """展开全部审批目标，工作树同时核对内部文件。"""
+    for row in rows:
+        yield row["path"]
+        for name, *_ in row.get("manifest", []):
+            yield name
 
 
 def available(db, obj):
@@ -203,13 +229,15 @@ def available(db, obj):
         raise PermissionError("已保留")
 
 
-def execute_one(row, action, cfg, protection):
+def execute_one(row, action, cfg, protection, expires):
     """复核后执行单项，只有 Git 可以移除登记的工作树。"""
     if action == RECYCLE:
         fresh = tree_details(cfg, protection, row["path"])
         if fingerprint(fresh) != fingerprint(row):
             raise PermissionError("Git 或路径清单变化")
         with chain(Path(row["path"]).parent), chain(Path(row["main"])):
+            if time.time() >= expires:
+                raise PermissionError("工作树复核期间计划过期")
             git(row["main"], "worktree", "remove", "--", row["path"])
     else:
         with verified(row, protection, cfg) as (handle, _):
@@ -217,6 +245,8 @@ def execute_one(row, action, cfg, protection):
                 row["destination"], row["identity"]
             ):
                 raise PermissionError("隔离目标受保护")
+            if time.time() >= expires:
+                raise PermissionError("文件复核期间计划过期")
             operate(handle, row, action)
 
 
@@ -224,7 +254,14 @@ def apply(db, policy, cfg, digest):
     """交互审批后串行锁定保护策略，先持久化消费记录再执行，失败停止。"""
     obj = fetch(db, "plan", digest)
     available(db, obj)
-    consent(obj["action"], obj)
+    if obj.get("config") != fingerprint(cfg):
+        raise PermissionError("配置已变，请重建计划")
+    try:
+        consent(obj["action"], obj)
+    except (OSError, EOFError, sp.SubprocessError) as error:
+        with db:
+            event(db, "denied", dict(plan=digest, reason=type(error).__name__))
+        raise PermissionError(f"本人认证没有通过：{error}") from error
     results = []
     with policy:
         policy.execute("begin immediate")
@@ -241,8 +278,11 @@ def apply(db, policy, cfg, digest):
                 try:
                     if time.time() >= obj["expires"]:
                         raise PermissionError("已过期")
+                    References(cfg).require_clear(targets([row]))
+                    if time.time() >= obj["expires"]:
+                        raise PermissionError("复核期间计划过期")
                     before = shutil.disk_usage(row["path"]).free
-                    execute_one(row, obj["action"], cfg, protection)
+                    execute_one(row, obj["action"], cfg, protection, obj["expires"])
                     entry["status"] = "操作已返回"
                     entry["freeDelta"] = (
                         shutil.disk_usage(Path(row["path"]).anchor).free - before

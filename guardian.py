@@ -10,8 +10,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from actions import apply, consent, plan, selected
+from actions import apply, consent, plan, selected, hello
 from allocation import reconcile, restricted
+from references import inspect, References
 from analysis_core import baseline, classify, records
 from disk import key, local, volumes
 from environment import compliance, worktrees
@@ -21,7 +22,7 @@ from store import CONFIG, connect, event, events, scan, snapshot
 
 COMMANDS = (
     "status scan daily diff largest diagnose candidates report detail keep plan apply "
-    "whitelist worktrees compliance history check backup reconcile"
+    "whitelist worktrees compliance history check backup reconcile references auth-status"
 ).split()
 
 
@@ -126,9 +127,17 @@ def run(a):
     cfg = defaults | (
         json.loads(a.config.read_text(encoding="utf-8-sig")) if a.config else {}
     )
+    if a.command in ("apply", "plan"):
+        for field in ("referenceRoots", "reviewExclude"):
+            cfg[field] = list(dict.fromkeys(defaults[field] + cfg[field]))
     home = local(cfg["data"])
     anchor = local(defaults["data"])
     cmd = a.command
+    if cmd == "auth-status":
+        state = hello()
+        return dict(windowsHello=state, available=state == "Available")
+    if cmd == "references":
+        return inspect(cfg, a.args)
     if cmd == "compliance":
         return compliance(cfg)
     if cmd == "worktrees":
@@ -226,7 +235,14 @@ def run(a):
         protection = Protection(policy)
         protection.refresh(policy)
         report = review(
-            db, cfg, protection, current, old, duplicate_groups(a.compare or []), trees
+            db,
+            cfg,
+            protection,
+            current,
+            old,
+            duplicate_groups(a.compare or []),
+            trees,
+            References(cfg),
         )
         if cmd in ("report", "daily"):
             path = export(home, report)
