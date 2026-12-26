@@ -33,6 +33,10 @@ python -B guardian.py report
 
 普通扫描不会创建批准。**请本人在可信本机终端核对计划。** Agent、云端和脚本不应获得交互审批权限。当前执行范围仅限满足条件的下载片段、旧 Python 字节码、经完整复核的附加工作树。高价值文件和普通目录只做分析。真实破坏性路径尚未验收。
 
+## 增量与审批
+
+默认对同范围快照使用 NTFS USN 日志。运行 `python -B guardian.py references` 查看流程索引覆盖，`python -B guardian.py auth-status` 检查本人认证设备。认证不可用时保留只读巡检，禁止执行清理和撤销白名单。参阅[差额对账、增量实现和实机验证](docs/incremental.md)。
+
 ## 文档
 
 [PRD](docs/PRD.md) · [架构与选型](docs/architecture.md) · [存储和 CLI](docs/cli.md) · [安全与审批](docs/security.md) · [实机验收](docs/acceptance.md) · [Skill](skill/storage-guardian/SKILL.md)
