@@ -241,6 +241,29 @@ class GuardianTests(unittest.TestCase):
             self.assertIn("引用", result[0]["error"])
             operation.assert_not_called()
 
+    def test_batch_revalidation(self):
+        """最后一项在计划后变化，第一项也不得执行。"""
+        second = self.root / "another.part"
+        second.write_bytes(b"x" * 4096)
+        now = scan(self.db, self.cfg, [self.root])
+        with self.db:
+            report = review(self.db, self.cfg, Protection(self.policy), now, self.snap)
+            obj = plan(
+                self.db,
+                self.cfg,
+                Protection(self.policy),
+                "delete",
+                report["report"],
+                [1, 2],
+            )
+        with second.open("ab") as stream:
+            stream.write(b"changed")
+        with patch("actions.consent"), patch("actions.operate") as operation:
+            result = apply(self.db, self.policy, self.cfg, obj["plan"])
+            self.assertEqual(2, len(result))
+            self.assertTrue(all("预检" in entry["status"] for entry in result))
+            operation.assert_not_called()
+
     def test_changed_config(self):
         """换用其他保护配置不可消费现有计划。"""
         obj = self.make_plan()

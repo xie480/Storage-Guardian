@@ -250,6 +250,30 @@ def execute_one(row, action, cfg, protection, expires):
             operate(handle, row, action)
 
 
+def preflight(obj, protection, cfg):
+    """先复核整批授权范围，防止后续项目已失效却先处理前项。"""
+    rows = obj["items"]
+    References(cfg).require_clear(targets(rows))
+    for row in rows:
+        if obj["action"] == RECYCLE:
+            if len(rows) != 1 or fingerprint(
+                tree_details(cfg, protection, row["path"])
+            ) != fingerprint(row):
+                raise PermissionError("工作树清单已变")
+            continue
+        if obj["action"] == "isolate":
+            target = row["path"] + ".sg-held-" + row["token"][:12]
+            if (
+                row["destination"] != target
+                or os.path.lexists(target)
+                or protection.matches(target, row["identity"])
+            ):
+                raise PermissionError("隔离位置已占用、受保护或超出范围")
+        with verified(row, protection, cfg):
+            if time.time() >= obj["expires"]:
+                raise PermissionError("批次预检期间计划过期")
+
+
 def apply(db, policy, cfg, digest):
     """交互审批后串行锁定保护策略，先持久化消费记录再执行，失败停止。"""
     obj = fetch(db, "plan", digest)
@@ -271,6 +295,20 @@ def apply(db, policy, cfg, digest):
             db.execute("begin immediate")
             available(db, obj)
             event(db, "approved", dict(plan=digest, method="Windows Hello"))
+        try:
+            preflight(obj, protection, cfg)
+        except (OSError, ValueError, sp.SubprocessError) as error:
+            with db:
+                for row in obj["items"]:
+                    entry = dict(
+                        plan=digest,
+                        path=row["path"],
+                        status="批次预检未通过，跳过",
+                        error=str(error),
+                    )
+                    event(db, "audit", entry)
+                    results.append(entry)
+            return results
         failed = False
         for row in obj["items"]:
             entry = dict(plan=digest, path=row["path"], status="前项失败，跳过")
