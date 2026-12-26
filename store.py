@@ -106,13 +106,13 @@ def scan(db, cfg, paths, timeout=0):
                 identity = key(p)
                 if identity in visited or (expected and identity != expected):
                     raise ValueError("目录身份变化或重复")
-                visited[identity] = str(p)
                 modified = int(p.stat().st_mtime)
                 rows = []
                 for row in entries(handle, dev):
                     rows.append(row)
                     if len(rows) % 4096 == 0:
                         check()
+                visited[identity] = str(p)
                 counters["directories"] += 1
                 if counters["directories"] % 128 == 0:
                     time.sleep(cfg["pauseMs"] / 1000)

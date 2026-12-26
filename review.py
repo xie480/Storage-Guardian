@@ -47,13 +47,13 @@ def review(db, cfg, policy, snap, old, duplicates=()):
         path = r["path"]
         size = r["allocated"]
         folder = "count" in r
-        if policy.matches(path, r["identity"]):
-            excluded.update(Path(path).parents)
-            continue
         if folder and path.lower() in budget and size > budget[path.lower()]:
             findings.append(dict(path=path, allocated=size, reason="超预算"))
         if (r["delta"] or 0) > cfg["growthGiB"] * GIB:
             findings.append(dict(path=path, delta=r["delta"], reason="区间异常增长"))
+        if policy.matches(path, r["identity"]):
+            excluded.update(Path(path).parents)
+            continue
         partial = path.lower().endswith(PART)
         aged = r["mtime"] < stale
         bytecode = "\\__pycache__\\" in path.lower() and path.endswith(".pyc") and aged
