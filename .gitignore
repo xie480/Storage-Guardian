@@ -1,0 +1,12 @@
+.codex/
+__pycache__/
+*.pyc
+*.db*
+*.sqlite*
+*.log
+config.json
+reports/
+*.bak
+.env
+.venv/
+doc/
