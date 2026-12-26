@@ -1,4 +1,5 @@
 """Windows 本地卷枚举和不跟随链接的目录采集。"""
+
 import ctypes as c
 import os
 import shutil
@@ -33,8 +34,10 @@ def volumes():
 def local(path):
     """将输入转为本机路径，拒绝网络、设备、数据流和别名尾缀。"""
     p = Path(os.path.abspath(os.path.expandvars(path)))
-    if len(p.drive) != 2 or K.GetDriveTypeW(p.anchor) != 3 or any(
-        ":" in part or part.endswith((" ", ".")) for part in p.parts[1:]
+    if (
+        len(p.drive) != 2
+        or K.GetDriveTypeW(p.anchor) != 3
+        or any(":" in part or part.endswith((" ", ".")) for part in p.parts[1:])
     ):
         raise ValueError(f"不支持的路径 {p}")
     return p
@@ -49,8 +52,9 @@ def key(path):
 @contextmanager
 def opened(path, access=LIST, share=SHARE_READ_WRITE):
     """按指定访问和共享模式打开对象，返回不跟随重解析点的句柄。"""
-    raw = K.CreateFileW("\\\\?\\" + str(path), access, share, None,
-                        OPEN_EXISTING, OPEN_SAFE, None)
+    raw = K.CreateFileW(
+        "\\\\?\\" + str(path), access, share, None, OPEN_EXISTING, OPEN_SAFE, None
+    )
     if raw == INVALID:
         raise c.WinError(c.get_last_error())
     handle = c.c_void_p(raw)
@@ -58,7 +62,7 @@ def opened(path, access=LIST, share=SHARE_READ_WRITE):
         info = c.create_string_buffer(52)
         if not K.GetFileInformationByHandle(handle, info):
             raise c.WinError(c.get_last_error())
-        attrs, = struct.unpack_from("I", info)
+        (attrs,) = struct.unpack_from("I", info)
         if attrs & REPARSE:
             raise ValueError(f"重解析点 {path}")
         yield handle
@@ -82,7 +86,9 @@ def entries(handle, volume):
     while K.GetFileInformationByHandleEx(handle, BOTH_INFO, buf, len(buf)):
         offset = 0
         while True:
-            step, _, born, access, modified, _, size, alloc, attrs, n, inode = HEADER.unpack_from(buf, offset)
+            step, _, born, access, modified, _, size, alloc, attrs, n, inode = (
+                HEADER.unpack_from(buf, offset)
+            )
             name = c.wstring_at(c.addressof(buf) + offset + HEADER.size, n // 2)
             if name not in (".", ".."):
                 times = [t // 10000000 - EPOCH for t in (modified, access, born)]

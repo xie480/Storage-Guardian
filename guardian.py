@@ -1,0 +1,276 @@
+"""Storage Guardian 中文终端及 Agent JSON 入口。"""
+
+import argparse
+import heapq
+import json
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+from actions import apply, consent, plan, selected
+from analysis_core import baseline, classify, records
+from disk import key, local, volumes
+from environment import compliance, worktrees
+from protection import Protection, add
+from review import duplicate_groups, export, fetch, review
+from store import CONFIG, connect, event, events, scan, snapshot
+
+COMMANDS = (
+    "status scan daily diff largest diagnose candidates report detail keep plan apply "
+    "whitelist worktrees compliance history check backup"
+).split()
+
+
+def parse(argv):
+    """解析命令及显式范围，不接受缩写或强制标志。"""
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="存储管家 · 默认仅查看"
+    )
+    parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument("args", nargs="*")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--timeout", type=float, default=0)
+    parser.add_argument("--scan", type=int)
+    parser.add_argument("--old", type=int)
+    parser.add_argument("--days", type=int)
+    parser.add_argument("--since", type=datetime.fromisoformat)
+    parser.add_argument("--until", type=datetime.fromisoformat)
+    parser.add_argument("--top", type=int, default=20)
+    parser.add_argument("--under")
+    parser.add_argument("--type", choices=["file", "dir", "growth"])
+    parser.add_argument(
+        "--scope", choices=["exact", "tree", "pattern"], default="exact"
+    )
+    parser.add_argument("--reason")
+    parser.add_argument("--report")
+    parser.add_argument("--action", choices=["delete", "isolate", "git-remove"])
+    parser.add_argument("--compare", nargs="+")
+    return parser.parse_intermixed_args(argv)
+
+
+def summary(s):
+    """压缩覆盖信息，完整遗漏仍可从 history 查询。"""
+    return s | {"issues": len(s["issues"])}
+
+
+def whitelist(policy, a):
+    """管理逻辑保护，撤销需单独的用户认证。"""
+    op, *args = a.args
+    with policy:
+        policy.execute("begin immediate")
+        protection = Protection(policy)
+        if op == "add" and a.reason and len(args) == 1:
+            return {"rule": add(policy, args[0], a.scope, a.reason)}
+        if op in ("list", "export"):
+            return protection.rules
+        if op == "query":
+            p = local(args[0])
+            return {"protected": protection.matches(str(p), key(p))}
+        if op == "remove" and len(args) == 1:
+            number = int(args[0])
+            consent("unprotect", dict(rule=number, details=protection.rules[number]))
+            event(policy, "unprotect", number)
+            return {"revoked": number}
+    raise ValueError(
+        "请指定 add 路径 --reason 原因、list、query 路径、remove 编号或 export"
+    )
+
+
+def ranking(db, cfg, a, old, current):
+    """限制结果堆大小，可按文件、目录或正增长排序。"""
+    growth = a.type == "growth" or a.command == "diff"
+    if a.command == "diff" and not old:
+        return dict(baseline=True, scan=current["id"], items=[])
+    stream = records(db, old, current, local(a.under) if a.under else None, growth)
+    if a.command == "diff":
+        stream = (r for r in stream if r["change"] != "持平")
+    elif growth:
+        stream = (r for r in stream if (r["delta"] or 0) > 0)
+    else:
+        stream = (
+            r
+            for r in stream
+            if r["exists"] and (not a.type or ("count" in r) == (a.type == "dir"))
+        )
+
+    def score(row):
+        """以变化绝对值或实际分配字节排序。"""
+        return abs(row["delta"] or 0) if growth else row["allocated"]
+
+    rows = heapq.nlargest(a.top, stream, key=score)
+    for row in rows:
+        row["category"], row["impact"] = classify(row["path"], cfg)
+    return dict(
+        scan=current["id"],
+        previous=old and old["id"],
+        items=rows,
+        volumeDelta={
+            p: v["used"] - old["volumes"][p]["used"]
+            for p, v in current["volumes"].items()
+            if old and "used" in v and "used" in old["volumes"].get(p, {})
+        },
+    )
+
+
+def run(a):
+    """按操作分派，保护库路径独立于用户替换的扫描配置。"""
+    defaults = json.loads(CONFIG.read_text(encoding="utf8"))
+    cfg = defaults | (
+        json.loads(a.config.read_text(encoding="utf-8-sig")) if a.config else {}
+    )
+    home = local(cfg["data"])
+    anchor = local(defaults["data"])
+    cmd = a.command
+    if cmd == "compliance":
+        return compliance(cfg)
+    if cmd == "worktrees":
+        return worktrees(cfg)
+    for p in (anchor, home):
+        p.mkdir(parents=True, exist_ok=True)
+    db = connect(home / "guardian.db")
+    policy = connect(anchor / "policy.db")
+    if cmd == "whitelist":
+        return whitelist(policy, a)
+    if cmd == "status":
+        latest = db.execute("select max(id) from scans").fetchone()[0]
+        return dict(
+            volumes=volumes(),
+            latest=summary(snapshot(db)) if latest else None,
+            databaseBytes=(home / "guardian.db").stat().st_size,
+        )
+    if cmd == "history":
+        if a.scan:
+            return snapshot(db, a.scan)
+        if a.args:
+            return list(events(db, a.args[0]))
+        return [
+            dict(x)
+            for x in db.execute("select id,stamp,scope from scans order by id desc")
+        ]
+    if cmd == "check":
+        return [
+            conn.execute("pragma integrity_check").fetchone()[0]
+            for conn in (db, policy)
+        ]
+    if cmd == "backup":
+        dest = home / ("backup-" + str(time.time_ns()))
+        dest.mkdir()
+        for name, source in [("guardian.db", db), ("policy.db", policy)]:
+            copy = connect(dest / name)
+            source.backup(copy)
+            copy.close()
+        return str(dest)
+    if cmd in ("scan", "daily"):
+        if cmd == "daily" and (a.args or a.all or a.compare or a.scan):
+            raise ValueError("每日入口仅使用配置范围")
+        if sum(map(bool, (a.args, a.all, a.quick))) > 1:
+            raise ValueError("扫描范围有歧义")
+        paths = list(volumes()) if a.all else a.args or cfg["quick"]
+        current = scan(db, cfg, paths, a.timeout)
+        if cmd == "scan":
+            return summary(current)
+    elif cmd == "apply":
+        if len(a.args) != 1 or a.json:
+            raise PermissionError("apply 只允许本机交互式输入单个计划摘要")
+        return apply(db, policy, cfg, a.args[0])
+    elif cmd in ("plan", "keep", "detail"):
+        if cmd == "plan":
+            with policy, db:
+                policy.execute("begin immediate")
+                protection = Protection(policy)
+                protection.refresh(policy)
+                if a.action == "git-remove" and len(a.args) == 1 and not a.report:
+                    return plan(db, cfg, protection, a.action, path=a.args[0])
+                return plan(
+                    db, cfg, protection, a.action, a.report, list(map(int, a.args))
+                )
+        rows = selected(fetch(db, "review", a.report), list(map(int, a.args)))
+        if cmd == "keep":
+            with db:
+                for row in rows:
+                    event(db, "keep", row["token"])
+        return rows
+    else:
+        number = a.scan
+        if a.until:
+            number = db.execute(
+                "select max(id) from scans where stamp<=?", (a.until.timestamp(),)
+            ).fetchone()[0]
+            if not number:
+                raise ValueError("截止日期前无快照")
+        current = snapshot(db, number)
+    old = baseline(db, current, a.old, a.days, a.since.timestamp() if a.since else None)
+    if cmd in ("diff", "largest"):
+        return ranking(db, cfg, a, old, current)
+    with policy, db:
+        policy.execute("begin immediate")
+        protection = Protection(policy)
+        protection.refresh(policy)
+        report = review(
+            db, cfg, protection, current, old, duplicate_groups(a.compare or [])
+        )
+        if cmd in ("report", "daily"):
+            path = export(home, report)
+            top = heapq.nlargest(
+                a.top,
+                (r for r in report["items"] if not r["kept"]),
+                key=lambda row: row["allocated"],
+            )
+            return report | dict(items=top, markdown=path, coverage=summary(current))
+        return report
+
+
+def main(argv):
+    """输出版本化结果，失败时保留异常类型，拒绝伪造成功。"""
+    machine = "--json" in argv
+    try:
+        args = parse(argv)
+        result = run(args)
+        failed = args.command == "apply" and any("error" in x for x in result)
+        payload = dict(version=1, ok=not failed, data=result)
+        code = 4 if failed else 0
+    except (
+        ValueError,
+        OSError,
+        sqlite3.Error,
+        KeyError,
+        IndexError,
+        subprocess.SubprocessError,
+        KeyboardInterrupt,
+        SystemExit,
+    ) as error:
+        if isinstance(error, SystemExit) and not error.code:
+            return 0
+        code = (
+            130
+            if isinstance(error, KeyboardInterrupt)
+            else 3
+            if isinstance(error, PermissionError)
+            else 2
+        )
+        payload = dict(
+            version=1,
+            ok=False,
+            error=dict(type=type(error).__name__, message=str(error)),
+        )
+    if machine:
+        print(json.dumps(payload, ensure_ascii=True))
+    else:
+        print("存储管家 · " + ("完成" if not code else "未完成"))
+        print(
+            json.dumps(
+                payload.get("data", payload.get("error")), ensure_ascii=False, indent=2
+            )
+        )
+    return code
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf8", errors="backslashreplace")
+    sys.exit(main(sys.argv[1:]))

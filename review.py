@@ -1,4 +1,5 @@
 """候选筛选、历史保留、报告导出与证据摘要。"""
+
 import hashlib
 import json
 import os
@@ -56,14 +57,21 @@ def review(db, cfg, policy, snap, old, duplicates=()):
         partial = path.lower().endswith(PART)
         aged = r["mtime"] < stale
         bytecode = "\\__pycache__\\" in path.lower() and path.endswith(".pyc") and aged
-        if size < min(32 * MIB, large) and not partial and not bytecode and path not in duplicate:
+        if (
+            size < min(32 * MIB, large)
+            and not partial
+            and not bytecode
+            and path not in duplicate
+        ):
             continue
         category, impact = classify(path, cfg)
         if category == BLOCK:
             if size >= large and not folder:
-                findings.append(dict(path=path, allocated=size, reason="保护项，仅统计"))
+                findings.append(
+                    dict(path=path, allocated=size, reason="保护项，仅统计")
+                )
             continue
-        if folder and category in ("未知","模型或创作资源","虚拟环境","工作树"):
+        if folder and category in ("未知", "模型或创作资源", "虚拟环境", "工作树"):
             continue
         if size < large and not (aged or partial or path in duplicate or folder):
             continue
@@ -72,32 +80,68 @@ def review(db, cfg, policy, snap, old, duplicates=()):
             reason.append("长期未修改，访问时间不可靠，不能认定闲置")
         if path in duplicate:
             reason.append("与不同身份文件 SHA-256 相同")
-        if partial and old and r["delta"] == 0 and r["mtime"] <= old["stamp"] and (
-                snap["stamp"] - old["stamp"] >= cfg["stallDays"] * DAY):
+        if (
+            partial
+            and old
+            and r["delta"] == 0
+            and r["mtime"] <= old["stamp"]
+            and (snap["stamp"] - old["stamp"] >= cfg["stallDays"] * DAY)
+        ):
             reason.append("两次观测分配相同且修改时间早于基线，疑似停滞")
         risk = "需确认"
-        if category in ("模型或创作资源","未知","虚拟环境","渲染相关","构建或临时目录") or path.lower().endswith(VALUABLE):
+        if category in (
+            "模型或创作资源",
+            "未知",
+            "虚拟环境",
+            "渲染相关",
+            "构建或临时目录",
+        ) or path.lower().endswith(VALUABLE):
             risk = "高"
         elif "\\__pycache__\\" in path.lower() and path.endswith(".pyc"):
             risk = "低，源文件存在时可重新编译"
         # 仅允许下载片段及旧字节码申请操作，目录永远只供下钻。
-        eligible = not folder and (partial or bytecode) and size > 0 and not r["attrs"] & 7
-        token = fingerprint([path, r["identity"], r["logical"], size, r["mtime"], category, risk])
-        rows.append(r | dict(name=os.path.basename(path), category=category, impact=impact,
-                             risk=risk, evidence=reason, recovery="未证实，请先核对备份或下载来源",
-                             eligible=eligible, estimate=size if eligible else 0,
-                             token=token, kept=token in kept))
+        eligible = (
+            not folder and (partial or bytecode) and size > 0 and not r["attrs"] & 7
+        )
+        token = fingerprint(
+            [path, r["identity"], r["logical"], size, r["mtime"], category, risk]
+        )
+        rows.append(
+            r
+            | dict(
+                name=os.path.basename(path),
+                category=category,
+                impact=impact,
+                risk=risk,
+                evidence=reason,
+                recovery="未证实，请先核对备份或下载来源",
+                eligible=eligible,
+                estimate=size if eligible else 0,
+                token=token,
+                kept=token in kept,
+            )
+        )
     rows = [r for r in rows if "count" not in r or Path(r["path"]) not in excluded]
     rows.sort(key=lambda r: (r["category"], r["risk"], -r["allocated"], r["path"]))
     for i, row in enumerate(rows, 1):
         row["id"] = i
-    report = dict(scan=snap["id"], previous=old and old["id"], alerts=findings, items=rows,
-                  duplicates=duplicates, count=len(rows), retained=sum(r["kept"] for r in rows),
-                  estimate=sum(r["estimate"] for r in rows if not r["kept"]),
-                  gap=snap["gap"], issues=len(snap["issues"]))
+    report = dict(
+        scan=snap["id"],
+        previous=old and old["id"],
+        alerts=findings,
+        items=rows,
+        duplicates=duplicates,
+        count=len(rows),
+        retained=sum(r["kept"] for r in rows),
+        estimate=sum(r["estimate"] for r in rows if not r["kept"]),
+        gap=snap["gap"],
+        issues=len(snap["issues"]),
+    )
     report["report"] = fingerprint(report)
-    if not db.execute("select 1 from events where kind='review' and json_extract(data,'$.report')=?",
-                      (report["report"],)).fetchone():
+    if not db.execute(
+        "select 1 from events where kind='review' and json_extract(data,'$.report')=?",
+        (report["report"],),
+    ).fetchone():
         event(db, "review", report)
     return report
 
@@ -108,7 +152,7 @@ def fetch(db, kind, digest):
         data = row["data"]
         if data.get(kind if kind != "review" else "report") == digest:
             field = "report" if kind == "review" else kind
-            if fingerprint({k:v for k,v in data.items() if k != field}) != digest:
+            if fingerprint({k: v for k, v in data.items() if k != field}) != digest:
                 raise ValueError("摘要不匹配")
             return data
     raise ValueError("不存在该编号")
@@ -116,11 +160,14 @@ def fetch(db, kind, digest):
 
 def markdown(report):
     """生成全量中文审核文本，保留数字编号及修改时间。"""
-    lines = ["# 存储审核 " + report["report"], "",
-             f"快照 {report['scan']} · 共 {report['count']} 项 · 历史保留 {report['retained']} 项",
-             f"可申请永久删除的分配上限 {report['estimate']/GIB:.3f} GiB，隔离预计释放 0。目录不重复计入。",
-             f"扫描缺口 {report['issues']} 条，未解释字节 {report['gap']}",
-             "最后访问时间不可靠。用途按路径推测，未核查私人内容。"]
+    lines = [
+        "# 存储审核 " + report["report"],
+        "",
+        f"快照 {report['scan']} · 共 {report['count']} 项 · 历史保留 {report['retained']} 项",
+        f"可申请永久删除的分配上限 {report['estimate'] / GIB:.3f} GiB，隔离预计释放 0。目录不重复计入。",
+        f"扫描缺口 {report['issues']} 条，未解释字节 {report['gap']}",
+        "最后访问时间不可靠。用途按路径推测，未核查私人内容。",
+    ]
     if not report["count"]:
         lines.append("本次可见范围没有候选。")
     for alert in report["alerts"]:
@@ -128,11 +175,17 @@ def markdown(report):
     for row in report["items"]:
         stamp = datetime.fromtimestamp(row["mtime"]).isoformat()
         status = "历史保留" if row["kept"] else "待审核"
-        lines.extend(["", f"## {row['id']} · {row['category']} · {status} · 风险{row['risk']}",
-                      "    " + row["path"], "",
-                      f"分配 {row['allocated']:,} B · 修改 {stamp} · 估计上限 {row['estimate']:,} B",
-                      f"类型 {row.get('count','单')} 个文件。{'，'.join(row['evidence'])}。",
-                      f"影响与建议：{row['impact']}。恢复能力{row['recovery']}。"])
+        lines.extend(
+            [
+                "",
+                f"## {row['id']} · {row['category']} · {status} · 风险{row['risk']}",
+                "    " + row["path"],
+                "",
+                f"分配 {row['allocated']:,} B · 修改 {stamp} · 估计上限 {row['estimate']:,} B",
+                f"类型 {row.get('count', '单')} 个文件。{'，'.join(row['evidence'])}。",
+                f"影响与建议：{row['impact']}。恢复能力{row['recovery']}。",
+            ]
+        )
     return "\n\n".join(lines)
 
 
@@ -140,7 +193,11 @@ def export(home, report):
     """以报告摘要命名，只新建缺失的导出文件。"""
     root = home / "reports"
     root.mkdir(exist_ok=True)
-    for suffix, body in [(".md",markdown(report)),(".json",encode(report)),(".items.json",encode(report["items"]))]:
+    for suffix, body in [
+        (".md", markdown(report)),
+        (".json", encode(report)),
+        (".items.json", encode(report["items"])),
+    ]:
         p = root / (report["report"] + suffix)
         if not p.exists():
             with p.open("x", encoding="utf8") as stream:

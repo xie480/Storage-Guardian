@@ -1,4 +1,5 @@
 """独立的追加式白名单与文件身份保护。"""
+
 import fnmatch
 import os
 from pathlib import Path
@@ -32,11 +33,18 @@ def add(policy, path, scope, reason):
         if scope == "exact":
             ids = [key(p)]
         elif scope == "pattern":
-            ids = [fid for name, fid in inventory(base) if fnmatch.fnmatch(name, str(p))]
+            ids = [
+                fid for name, fid in inventory(base) if fnmatch.fnmatch(name, str(p))
+            ]
         else:
             ids = [fid for _, fid in inventory(p)]
-        return event(policy, "protect", dict(path=str(p), scope=scope, reason=reason,
-                                             root=key(base), identities=ids))
+        return event(
+            policy,
+            "protect",
+            dict(
+                path=str(p), scope=scope, reason=reason, root=key(base), identities=ids
+            ),
+        )
 
 
 class Protection:
@@ -74,8 +82,11 @@ class Protection:
             with chain(root):
                 if kind != "exact" and key(root) != rule["root"]:
                     raise ValueError(f"保护根身份变化，请审核 {root}")
-                ids = {key(root)} if kind == "exact" else {
-                    fid for name, fid in inventory(root) if match(name, rule)}
+                ids = (
+                    {key(root)}
+                    if kind == "exact"
+                    else {fid for name, fid in inventory(root) if match(name, rule)}
+                )
                 extra = sorted(ids.difference(rule["identities"]))
                 if extra:
                     event(policy, "observe", dict(id=number, ids=extra))

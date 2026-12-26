@@ -1,4 +1,5 @@
 """快照流式差分和基于路径、元数据的保守分类。"""
+
 import fnmatch
 import os
 from pathlib import Path
@@ -7,27 +8,113 @@ from store import GIB, directories, unpack, snapshot
 MIB = GIB // 1024
 DAY = 86400
 RULES = [
-    (("pagefile.sys","hiberfil.sys","swapfile.sys","windows","$recycle.bin",
-      "system volume information","memories","memories_v2",".git",".ssh",".gnupg",
-      ".codex","program files","program files (x86)","programs","package cache"),
-     "系统或受保护数据", "禁止处理"),
-    (("comfyui","models","loras","huggingface",".ollama","checkpoints","input","output"),
-     "模型或创作资源", "可能导致工作流失效或作品丢失，核对引用与原始来源"),
-    (("disk cache","media cache","media cache files","after effects","blender"),
-     "渲染相关", "可能需要重新预览或重算，先排除工程和素材"),
-    (("docker","wsl"),"虚拟环境","可能丢失容器或发行版数据，使用应用管理"),
-    (("worktrees",),"工作树","须另查 Git 拓扑和未提交文件"),
-    (("node_modules",".gradle","pip","pnpm","pnpm-store",".pnpm-store","npm-cache","uv",
-      "ms-playwright","__pycache__",".pytest_cache","cache","caches","gpucache",
-      "dxcache","code cache","htmlcache","sharedclientcache",".cache"),
-     "依赖或缓存","可能需要重新下载或构建，先确认来源和版本可用"),
-    (("build","target","dist","coverage","logs","log","temp","tmp","codex",".codex"),
-     "构建或临时目录","可能包含未归档产物、会话或日志，核对所属任务"),
-    (("downloads","updates","installer"),"下载或安装资源","可能失去安装或回滚介质"),
+    (
+        (
+            "pagefile.sys",
+            "hiberfil.sys",
+            "swapfile.sys",
+            "windows",
+            "$recycle.bin",
+            "system volume information",
+            "memories",
+            "memories_v2",
+            ".git",
+            ".ssh",
+            ".gnupg",
+            ".codex",
+            "program files",
+            "program files (x86)",
+            "programs",
+            "package cache",
+        ),
+        "系统或受保护数据",
+        "禁止处理",
+    ),
+    (
+        (
+            "comfyui",
+            "models",
+            "loras",
+            "huggingface",
+            ".ollama",
+            "checkpoints",
+            "input",
+            "output",
+        ),
+        "模型或创作资源",
+        "可能导致工作流失效或作品丢失，核对引用与原始来源",
+    ),
+    (
+        ("disk cache", "media cache", "media cache files", "after effects", "blender"),
+        "渲染相关",
+        "可能需要重新预览或重算，先排除工程和素材",
+    ),
+    (("docker", "wsl"), "虚拟环境", "可能丢失容器或发行版数据，使用应用管理"),
+    (("worktrees",), "工作树", "须另查 Git 拓扑和未提交文件"),
+    (
+        (
+            "node_modules",
+            ".gradle",
+            "pip",
+            "pnpm",
+            "pnpm-store",
+            ".pnpm-store",
+            "npm-cache",
+            "uv",
+            "ms-playwright",
+            "__pycache__",
+            ".pytest_cache",
+            "cache",
+            "caches",
+            "gpucache",
+            "dxcache",
+            "code cache",
+            "htmlcache",
+            "sharedclientcache",
+            ".cache",
+        ),
+        "依赖或缓存",
+        "可能需要重新下载或构建，先确认来源和版本可用",
+    ),
+    (
+        (
+            "build",
+            "target",
+            "dist",
+            "coverage",
+            "logs",
+            "log",
+            "temp",
+            "tmp",
+            "codex",
+            ".codex",
+        ),
+        "构建或临时目录",
+        "可能包含未归档产物、会话或日志，核对所属任务",
+    ),
+    (("downloads", "updates", "installer"), "下载或安装资源", "可能失去安装或回滚介质"),
 ]
-PART = (".part",".crdownload",".partial",".incomplete",".download")
-VALUABLE = (".env",".pem",".key",".kdbx",".docx",".pdf",".psd",".blend",".aep",
-            ".safetensors",".ckpt",".gguf",".png",".jpg",".py",".ts",".java",".js")
+PART = (".part", ".crdownload", ".partial", ".incomplete", ".download")
+VALUABLE = (
+    ".env",
+    ".pem",
+    ".key",
+    ".kdbx",
+    ".docx",
+    ".pdf",
+    ".psd",
+    ".blend",
+    ".aep",
+    ".safetensors",
+    ".ckpt",
+    ".gguf",
+    ".png",
+    ".jpg",
+    ".py",
+    ".ts",
+    ".java",
+    ".js",
+)
 BLOCK = "系统或受保护数据"
 
 
@@ -35,8 +122,10 @@ def baseline(db, current, number=None, days=None, since=None):
     """选择同范围的显式旧快照或截止时间之前最近一次实测。"""
     if days or since is not None:
         cutoff = since if since is not None else current["stamp"] - days * DAY
-        number = db.execute("select max(id) from scans where scope=? and stamp<=? and id<?",
-                            (current["scope"], cutoff, current["id"])).fetchone()[0]
+        number = db.execute(
+            "select max(id) from scans where scope=? and stamp<=? and id<?",
+            (current["scope"], cutoff, current["id"]),
+        ).fetchone()[0]
         if not number:
             raise ValueError("该时间之前没有同范围基线")
     number = number or current["previous"]
@@ -79,16 +168,35 @@ def records(db, old, current, prefix=None, changed=False):
             valid = not gaps.intersection([p, *p.parents])
         x, y = unpack(a), unpack(b)
         row = b or a
-        yield item(path, row["identity"], row["logical"], row["allocated"], row["mtime"],
-                   a and a["allocated"], b and b["allocated"], valid, count=row["files"])
+        yield item(
+            path,
+            row["identity"],
+            row["logical"],
+            row["allocated"],
+            row["mtime"],
+            a and a["allocated"],
+            b and b["allocated"],
+            valid,
+            count=row["files"],
+        )
         for name in y.keys() | x.keys():
             before, after = x.get(name), y.get(name)
             if changed and before == after:
                 continue
             _, attrs, fid, size, alloc, modified, access, born = after or before
-            yield item(os.path.join(path, name), fid, size, alloc, modified,
-                       before and before[4], after and after[4], valid,
-                       attrs=attrs, access=access, born=born)
+            yield item(
+                os.path.join(path, name),
+                fid,
+                size,
+                alloc,
+                modified,
+                before and before[4],
+                after and after[4],
+                valid,
+                attrs=attrs,
+                access=access,
+                born=born,
+            )
 
 
 def item(path, fid, logical, allocated, modified, before, after, valid, **extra):
@@ -102,19 +210,30 @@ def item(path, fid, logical, allocated, modified, before, after, valid, **extra)
             change = "消失"
         else:
             change = "增大" if delta > 0 else "缩小" if delta < 0 else "持平"
-    return dict(path=path, identity=fid, logical=logical, allocated=allocated,
-                mtime=modified, delta=delta, change=change, exists=after is not None, **extra)
+    return dict(
+        path=path,
+        identity=fid,
+        logical=logical,
+        allocated=allocated,
+        mtime=modified,
+        delta=delta,
+        change=change,
+        exists=after is not None,
+        **extra,
+    )
 
 
 def classify(path, cfg):
     """按路径分段优先保护，再识别下载后缀、软件目录和自定义通配符。"""
     lower = path.lower()
     parts = set(lower.split("\\"))
-    if parts.intersection(RULES[0][0]) or lower.endswith((".key",".pem",".env",".kdbx")):
+    if parts.intersection(RULES[0][0]) or lower.endswith(
+        (".key", ".pem", ".env", ".kdbx")
+    ):
         return RULES[0][1:]
     if lower.endswith(PART):
         return "未完成下载", "可能需要重新下载，核对下载器任务"
-    if lower.endswith((".vhdx",".vhd")):
+    if lower.endswith((".vhdx", ".vhd")):
         return RULES[3][1:]
     for pattern, label in cfg["rules"].items():
         if fnmatch.fnmatch(path, os.path.expandvars(pattern)):
@@ -122,7 +241,7 @@ def classify(path, cfg):
     for names, category, impact in RULES[1:]:
         if parts.intersection(names):
             return category, impact
-    if lower.endswith((".msi",".msix",".exe",".cab",".zip")):
+    if lower.endswith((".msi", ".msix", ".exe", ".cab", ".zip")):
         return "安装或归档文件", "可能是唯一副本，先核对来源"
     return "未知", "用途和可恢复性未知，建议保留"
 
@@ -133,10 +252,15 @@ def alerts(cfg, snap, old):
         if "free" not in v:
             yield v
             continue
-        if v["free"] < cfg["freeGiB"] * GIB or v["free"] < cfg["freeRatio"] * v["total"]:
+        if (
+            v["free"] < cfg["freeGiB"] * GIB
+            or v["free"] < cfg["freeRatio"] * v["total"]
+        ):
             yield dict(path=drive, reason="可用空间不足", **v)
         if old and "used" in old["volumes"].get(drive, {}):
             delta = v["used"] - old["volumes"][drive]["used"]
             interval = snap["stamp"] - old["stamp"]
             if delta > cfg["growthGiB"] * GIB:
-                yield dict(path=drive, reason="区间增长超限", seconds=interval, delta=delta)
+                yield dict(
+                    path=drive, reason="区间增长超限", seconds=interval, delta=delta
+                )

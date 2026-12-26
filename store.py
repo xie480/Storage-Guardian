@@ -1,4 +1,5 @@
 """本地快照、目录版本及追加事件存储。"""
+
 import ctypes as c
 import json
 import os
@@ -42,20 +43,26 @@ def connect(path):
 
 def event(db, kind, data):
     """在当前事务中追加事件，返回不可复用序号。"""
-    return db.execute("insert into events(stamp,kind,data) values(?,?,?)",
-                      (time.time(), kind, encode(data))).lastrowid
+    return db.execute(
+        "insert into events(stamp,kind,data) values(?,?,?)",
+        (time.time(), kind, encode(data)),
+    ).lastrowid
 
 
 def events(db, kind=None):
     """按时间顺序迭代指定类别的完整事件。"""
-    for row in db.execute("select * from events where ? is null or kind=? order by id", (kind, kind)):
+    for row in db.execute(
+        "select * from events where ? is null or kind=? order by id", (kind, kind)
+    ):
         yield dict(row) | {"data": json.loads(row["data"])}
 
 
 def snapshot(db, number=None):
     """取指定或最近成功快照，缺失时拒绝推测。"""
-    row = db.execute("select result from scans where id=coalesce(?,(select max(id) from scans))",
-                     (number,)).fetchone()
+    row = db.execute(
+        "select result from scans where id=coalesce(?,(select max(id) from scans))",
+        (number,),
+    ).fetchone()
     if not row:
         raise ValueError("没有对应快照")
     return json.loads(row[0])
@@ -134,14 +141,21 @@ def scan(db, cfg, paths, timeout=0):
                     files.append(row)
                 payload = zlib.compress(encode(files).encode(), 1) if files else b""
                 values = (identity, *totals, modified, payload)
-                old = db.execute("""select identity,logical,allocated,files,mtime,body
-                    from dirs where scope=? and path=? and last is null""", (scope, str(p))).fetchone()
+                old = db.execute(
+                    """select identity,logical,allocated,files,mtime,body
+                    from dirs where scope=? and path=? and last is null""",
+                    (scope, str(p)),
+                ).fetchone()
                 if not old or tuple(old) != values:
                     if old:
-                        db.execute("update dirs set last=? where scope=? and path=? and last is null",
-                                   (number, scope, str(p)))
-                    db.execute("insert into dirs values(?,?,?,NULL,?,?,?,?,?,?)",
-                               (scope, str(p), number, *values))
+                        db.execute(
+                            "update dirs set last=? where scope=? and path=? and last is null",
+                            (number, scope, str(p)),
+                        )
+                    db.execute(
+                        "insert into dirs values(?,?,?,NULL,?,?,?,?,?,?)",
+                        (scope, str(p), number, *values),
+                    )
                 return totals
         except (OSError, ValueError) as error:
             if isinstance(error, TimeoutError):
@@ -151,10 +165,21 @@ def scan(db, cfg, paths, timeout=0):
 
     with db:
         db.execute("begin immediate")
-        previous = db.execute("select max(id) from scans where scope=?", (scope,)).fetchone()[0]
-        number = db.execute("insert into scans(scope,stamp) values(?,?)", (scope, start)).lastrowid
-        result = dict(id=number, scope=scope, stamp=start, previous=previous,
-                      roots={}, issues=issues, counts=counters)
+        previous = db.execute(
+            "select max(id) from scans where scope=?", (scope,)
+        ).fetchone()[0]
+        number = db.execute(
+            "insert into scans(scope,stamp) values(?,?)", (scope, start)
+        ).lastrowid
+        result = dict(
+            id=number,
+            scope=scope,
+            stamp=start,
+            previous=previous,
+            roots={},
+            issues=issues,
+            counts=counters,
+        )
         last_dev = None
         for p in roots:
             try:
@@ -170,14 +195,21 @@ def scan(db, cfg, paths, timeout=0):
                 issues.append([str(p), str(error)])
         # 缺失目录结束旧版本；差分时通过 issues 区分缺失与不可读。
         if previous:
-            for path, fid in db.execute("select path,identity from dirs where scope=? and last is null", (scope,)):
+            for path, fid in db.execute(
+                "select path,identity from dirs where scope=? and last is null",
+                (scope,),
+            ):
                 if visited.get(fid) != path:
-                    db.execute("update dirs set last=? where scope=? and path=? and last is null",
-                               (number, scope, path))
+                    db.execute(
+                        "update dirs set last=? where scope=? and path=? and last is null",
+                        (number, scope, path),
+                    )
         result["volumes"] = volumes()
-        result["gap"] = {p: result["volumes"][p]["used"] - totals[1]
-                         for p, totals in result["roots"].items()
-                         if "used" in result["volumes"].get(p, {})}
+        result["gap"] = {
+            p: result["volumes"][p]["used"] - totals[1]
+            for p, totals in result["roots"].items()
+            if "used" in result["volumes"].get(p, {})
+        }
         result.update(seconds=time.monotonic() - began, peakBytes=peak())
         db.execute("update scans set result=? where id=?", (encode(result), number))
     return result
@@ -185,10 +217,17 @@ def scan(db, cfg, paths, timeout=0):
 
 def directories(db, snap):
     """按路径顺序返回指定版本的有效目录。"""
-    return db.execute("""select * from dirs where scope=? and first<=? and (last is null or last>?)
-                         order by path""", (snap["scope"], snap["id"], snap["id"]))
+    return db.execute(
+        """select * from dirs where scope=? and first<=? and (last is null or last>?)
+                         order by path""",
+        (snap["scope"], snap["id"], snap["id"]),
+    )
 
 
 def unpack(row):
     """把压缩目录还原为文件名到元数据的映射。"""
-    return {f[0]: f for f in json.loads(zlib.decompress(row["body"]))} if row and row["body"] else {}
+    return (
+        {f[0]: f for f in json.loads(zlib.decompress(row["body"]))}
+        if row and row["body"]
+        else {}
+    )
