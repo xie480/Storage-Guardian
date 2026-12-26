@@ -35,6 +35,7 @@ def parse(argv):
     parser.add_argument("--config", type=Path)
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--with-git", action="store_true")
     parser.add_argument("--timeout", type=float, default=0)
     parser.add_argument("--scan", type=int)
     parser.add_argument("--old", type=int)
@@ -133,6 +134,8 @@ def run(a):
         return worktrees(cfg)
     for p in (anchor, home):
         p.mkdir(parents=True, exist_ok=True)
+    if (home / "guardian.db").exists() and not (anchor / "policy.db").is_file():
+        raise PermissionError("已有数据但策略库缺失，先恢复白名单备份")
     db = connect(home / "guardian.db")
     policy = connect(anchor / "policy.db")
     if cmd == "whitelist":
@@ -208,12 +211,13 @@ def run(a):
     old = baseline(db, current, a.old, a.days, a.since.timestamp() if a.since else None)
     if cmd in ("diff", "largest"):
         return ranking(db, cfg, a, old, current)
+    trees = worktrees(cfg, linked_only=True) if cmd == "daily" or a.with_git else []
     with policy, db:
         policy.execute("begin immediate")
         protection = Protection(policy)
         protection.refresh(policy)
         report = review(
-            db, cfg, protection, current, old, duplicate_groups(a.compare or [])
+            db, cfg, protection, current, old, duplicate_groups(a.compare or []), trees
         )
         if cmd in ("report", "daily"):
             path = export(home, report)
@@ -224,6 +228,36 @@ def run(a):
             )
             return report | dict(items=top, markdown=path, coverage=summary(current))
         return report
+
+
+def present(command, data):
+    """为交互用户显示卷容量与候选重点，其他命令保留完整字段。"""
+    if command == "status":
+        for root, volume in data["volumes"].items():
+            if "error" in volume:
+                print(root, volume["error"])
+                continue
+            print(
+                f"{root}  可用 {volume['free'] / 2**30:.2f} GiB  已用 {volume['used'] / 2**30:.2f} GiB  总计 {volume['total'] / 2**30:.2f} GiB"
+            )
+        latest = data["latest"]
+        if latest:
+            print(
+                f"最近快照 #{latest['id']}  {datetime.fromtimestamp(latest['stamp'])}  缺口 {latest['issues']} 条"
+            )
+    elif command in ("daily", "report"):
+        print(
+            f"报告 {data['report']}\n共 {data['count']} 项，保留 {data['retained']} 项。可申请上限 {data['estimate'] / 2**20:.2f} MiB"
+        )
+        for entry in data["items"]:
+            print(
+                f"\n#{entry['id']} {entry['category']} · {entry['allocated'] / 2**20:.2f} MiB · 风险{entry['risk']}"
+            )
+            print(entry["path"])
+            print(entry["impact"])
+        print("\n完整报告", data["markdown"])
+    else:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def main(argv):
@@ -263,10 +297,9 @@ def main(argv):
         print(json.dumps(payload, ensure_ascii=True))
     else:
         print("存储管家 · " + ("完成" if not code else "未完成"))
-        print(
-            json.dumps(
-                payload.get("data", payload.get("error")), ensure_ascii=False, indent=2
-            )
+        present(
+            args.command if not code else "error",
+            payload.get("data", payload.get("error")),
         )
     return code
 

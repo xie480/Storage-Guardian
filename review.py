@@ -31,7 +31,7 @@ def duplicate_groups(paths):
     return [list(group.values()) for group in groups.values() if len(group) > 1]
 
 
-def review(db, cfg, policy, snap, old, duplicates=()):
+def review(db, cfg, policy, snap, old, duplicates=(), trees=()):
     """从同范围实测生成完整报告，排除保护对象及包含它们的目录。"""
     kept = {row["data"] for row in events(db, "keep")}
     findings = list(alerts(cfg, snap, old))
@@ -84,6 +84,8 @@ def review(db, cfg, policy, snap, old, duplicates=()):
             partial
             and old
             and r["delta"] == 0
+            and r.get("sameFile")
+            and r.get("logicalDelta") == 0
             and r["mtime"] <= old["stamp"]
             and (snap["stamp"] - old["stamp"] >= cfg["stallDays"] * DAY)
         ):
@@ -127,6 +129,18 @@ def review(db, cfg, policy, snap, old, duplicates=()):
         row["id"] = i
     report = dict(
         scan=snap["id"],
+        stamp=snap["stamp"],
+        interval=old and snap["stamp"] - old["stamp"],
+        volumeDelta={
+            p: v["used"] - old["volumes"][p]["used"]
+            for p, v in snap["volumes"].items()
+            if old and "used" in v and "used" in old["volumes"].get(p, {})
+        },
+        worktrees=[
+            {k: v for k, v in tree.items() if k != "changes"}
+            | {"localEntries": len(tree.get("changes", []))}
+            for tree in trees
+        ],
         previous=old and old["id"],
         alerts=findings,
         items=rows,
@@ -170,6 +184,13 @@ def markdown(report):
     ]
     if not report["count"]:
         lines.append("本次可见范围没有候选。")
+    lines.append(
+        f"与快照 {report['previous']} 相隔 {report['interval']} 秒，卷已用变化（字节） {report['volumeDelta']}"
+        if report["previous"]
+        else "首次基线，无历史变化。"
+    )
+    for tree in report["worktrees"]:
+        lines.append("    " + json.dumps(tree, ensure_ascii=False))
     for alert in report["alerts"]:
         lines.append("- " + json.dumps(alert, ensure_ascii=False))
     for row in report["items"]:
@@ -183,6 +204,7 @@ def markdown(report):
                 "",
                 f"分配 {row['allocated']:,} B · 修改 {stamp} · 估计上限 {row['estimate']:,} B",
                 f"类型 {row.get('count', '单')} 个文件。{'，'.join(row['evidence'])}。",
+                f"变化 {row['change']} · {row['delta'] if row['delta'] is not None else '未知'} B · {'可申请计划' if row['eligible'] else '仅供审核'}",
                 f"影响与建议：{row['impact']}。恢复能力{row['recovery']}。",
             ]
         )

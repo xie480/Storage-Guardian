@@ -96,6 +96,23 @@ def verified(row, protection, cfg):
         n = K.GetFinalPathNameByHandleW(handle, buf, len(buf), 0)
         if not n or n >= len(buf) or buf.value != "\\\\?\\" + str(p):
             raise PermissionError("最终路径不一致")
+        # FileIdInfo 直接从独占句柄取卷号和 128 位身份，避免仅靠路径校验。
+        identity = c.create_string_buffer(24)
+        if not K.GetFileInformationByHandleEx(handle, 18, identity, len(identity)):
+            raise c.WinError(c.get_last_error())
+        volume = int.from_bytes(identity.raw[:8], "little")
+        inode = int.from_bytes(identity.raw[8:], "little")
+        if f"{volume}:{inode}" != row["identity"]:
+            raise PermissionError("句柄身份变化")
+        # 有额外数据流时，原审批范围不足以涵盖所有内容。
+        streams = c.create_string_buffer(65536)
+        if not K.GetFileInformationByHandleEx(handle, 7, streams, len(streams)):
+            raise c.WinError(c.get_last_error())
+        if (
+            int.from_bytes(streams.raw[:4], "little")
+            or c.wstring_at(c.addressof(streams) + 24, 7) != "::$DATA"
+        ):
+            raise PermissionError("存在未审批的附加数据流")
         stamp = guard_file(p, row, protection, cfg)
         if row.get("mtime_ns", stamp) != stamp:
             raise PermissionError("计划后文件被修改")
@@ -110,7 +127,7 @@ def operate(handle, row, action):
             handle, DISPOSITION, c.byref(value), c.sizeof(value)
         )
     elif action == "isolate":
-        raw = ("\\??\\" + row["destination"]).encode("utf-16-le")
+        raw = row["destination"].encode("utf-16-le")
         # 64 位 FILE_RENAME_INFO 的文件名从第 20 字节开始。
         data = c.create_string_buffer(20 + len(raw))
         c.c_ulong.from_buffer(data, 16).value = len(raw)
@@ -125,7 +142,7 @@ def operate(handle, row, action):
 def tree_details(cfg, protection, path):
     """只接收登记、干净、已合并的附加树，绑定工作目录与管理目录清单。"""
     p = local(path)
-    trees = worktrees(cfg)
+    trees = worktrees(cfg, linked_only=True)
     if any("error" in t and "path" not in t for t in trees):
         raise PermissionError("无法查询活动进程")
     tree = next((t for t in trees if t.get("path") == str(p)), None)

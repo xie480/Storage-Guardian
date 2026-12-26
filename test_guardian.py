@@ -38,6 +38,7 @@ class GuardianTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.cfg = json.loads(CONFIG.read_text())
         self.cfg["pauseMs"] = 0
+        self.cfg["reviewExclude"] = []
         self.snap = scan(self.db, self.cfg, [self.root])
         self.report = review(
             self.db, self.cfg, Protection(self.policy), self.snap, None
@@ -168,6 +169,13 @@ class GuardianTests(unittest.TestCase):
             self.assertIn("白名单", result[0]["error"])
             op.assert_not_called()
 
+    def test_stream(self):
+        """附加私有数据流不在计划范围内。"""
+        with open(str(self.file) + ":note", "xb") as stream:
+            stream.write(b"private")
+        with self.assertRaises(PermissionError):
+            self.make_plan()
+
     def test_interactive(self):
         """非交互审批永远拒绝。"""
         obj = self.make_plan()
@@ -200,6 +208,22 @@ class GuardianTests(unittest.TestCase):
                 )
         with self.file.open("rb"), self.assertRaises(OSError):
             self.make_plan()
+
+    def test_changed_reference(self):
+        """旧字节码缺失对应源文件时阻止执行。"""
+        folder = self.root / "__pycache__"
+        folder.mkdir()
+        p = folder / "lost.cpython-313.pyc"
+        p.write_bytes(b"data")
+        meta = p.stat()
+        row = self.row | dict(
+            identity=key(p),
+            logical=4,
+            mtime=int(meta.st_mtime),
+            attrs=meta.st_file_attributes,
+        )
+        with self.assertRaisesRegex(PermissionError, "源文件"):
+            guard_file(p, row, Protection(self.policy), self.cfg)
 
     def test_duplicate(self):
         """只把内容一致且独立的文件归为重复组。"""

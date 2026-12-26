@@ -164,6 +164,7 @@ def inspect_tree(main, path, locked, processes, seen):
     active = [
         p["ProcessId"]
         for p in processes
+        if p["ProcessId"] != os.getpid()
         if str(path).lower() in str(p.get("CommandLine")).lower().replace("/", "\\")
     ]
     state = "已合并，需人工确认活动"
@@ -194,7 +195,7 @@ def inspect_tree(main, path, locked, processes, seen):
     )
 
 
-def worktrees(cfg):
+def worktrees(cfg, linked_only=False):
     """搜索配置根的仓库并按 Git 登记枚举外部树，逐项保留失败。"""
     processes = powershell(
         "ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine) -Compress"
@@ -223,7 +224,7 @@ def worktrees(cfg):
             if main in found:
                 continue
             found.add(main)
-            for group in groups:
+            for group in groups[1:] if linked_only else groups:
                 fields = group.split("\0")
                 path = local(fields[0][9:])
                 try:

@@ -7,5 +7,6 @@
   "budgetGiB": {"D:\\AIStudio\\Cache":60},
   "growthGiB":10, "freeGiB":20, "freeRatio":0.1,
   "largeMiB":512, "staleDays":90, "stallDays":3,
-  "pauseMs":2, "rules": {}
+  "pauseMs":2, "rules": {},
+  "reviewExclude": ["D:\\Codex\\StorageGuardian\\tests"]
 }

@@ -193,6 +193,10 @@ def records(db, old, current, prefix=None, changed=False):
                 before and before[4],
                 after and after[4],
                 valid,
+                logicalDelta=((after[3] if after else 0) - (before[3] if before else 0))
+                if valid
+                else None,
+                sameFile=bool(before and after and before[2] == after[2]),
                 attrs=attrs,
                 access=access,
                 born=born,
@@ -209,7 +213,10 @@ def item(path, fid, logical, allocated, modified, before, after, valid, **extra)
         elif after is None:
             change = "消失"
         else:
-            change = "增大" if delta > 0 else "缩小" if delta < 0 else "持平"
+            direction = delta or extra.get("logicalDelta", 0)
+            change = "增大" if direction > 0 else "缩小" if direction < 0 else "持平"
+            if extra.get("sameFile") is False:
+                change = "替换"
     return dict(
         path=path,
         identity=fid,
@@ -226,6 +233,8 @@ def item(path, fid, logical, allocated, modified, before, after, valid, **extra)
 def classify(path, cfg):
     """按路径分段优先保护，再识别下载后缀、软件目录和自定义通配符。"""
     lower = path.lower()
+    if any(Path(path).is_relative_to(root) for root in cfg.get("reviewExclude", [])):
+        return RULES[0][1:]
     parts = set(lower.split("\\"))
     if parts.intersection(RULES[0][0]) or lower.endswith(
         (".key", ".pem", ".env", ".kdbx")
