@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import time
 import zlib
+from journal import prepare
 from pathlib import Path
 
 from disk import DIRECTORY, REPARSE, chain, entries, key, local, opened, volumes
@@ -107,18 +108,34 @@ def scan(db, cfg, paths, timeout=0):
                 if identity in visited or (expected and identity != expected):
                     raise ValueError("目录身份变化或重复")
                 modified = int(p.stat().st_mtime)
-                rows = []
-                for row in entries(handle, dev):
-                    rows.append(row)
-                    if len(rows) % 4096 == 0:
-                        check()
+                changed = dirty.get(p.anchor)
+                rows = None
+                if expected and changed is not None and identity not in changed:
+                    prior = db.execute(
+                        """select body from dirs where scope=? and path=? and
+                        identity=? and mtime=? and last is null""",
+                        (scope, str(p), identity, modified),
+                    ).fetchone()
+                    if prior and prior[0]:
+                        cache = json.loads(zlib.decompress(prior[0]))
+                        if isinstance(cache, dict) and not any(
+                            f[2] in changed for f in cache["rows"]
+                        ):
+                            rows = cache["rows"]
+                            counters["reused"] += 1
+                if rows is None:
+                    rows = []
+                    for row in entries(handle, dev):
+                        rows.append(row)
+                        if len(rows) % 4096 == 0:
+                            check()
                 visited[identity] = str(p)
                 counters["directories"] += 1
                 if counters["directories"] % 128 == 0:
                     time.sleep(cfg["pauseMs"] / 1000)
                 if counters["directories"] % 20000 == 0:
                     print(counters, file=sys.stderr, flush=True)
-                files = []
+                aliases = []
                 for row in rows:
                     name, attrs, fid, size, alloc = row[:5]
                     if attrs & REPARSE:
@@ -131,15 +148,16 @@ def scan(db, cfg, paths, timeout=0):
                     # 同一卷只记一次分配，仍保留别名记录以供审核。
                     token = int(fid.split(":")[1])
                     if token in seen:
-                        row[4] = 0
+                        aliases.append(name)
                         counters["links"] += 1
                     else:
                         seen.add(token)
                         totals[0] += size
                         totals[1] += alloc
                         totals[2] += 1
-                    files.append(row)
-                payload = zlib.compress(encode(files).encode(), 1) if files else b""
+                payload = zlib.compress(
+                    encode(dict(rows=rows, aliases=aliases)).encode(), 1
+                )
                 values = (identity, *totals, modified, payload)
                 old = db.execute(
                     """select identity,logical,allocated,files,mtime,body
@@ -180,6 +198,10 @@ def scan(db, cfg, paths, timeout=0):
             issues=issues,
             counts=counters,
         )
+        before = snapshot(db, previous) if previous and cfg.get("usn", True) else {}
+        cursors, dirty, modes = prepare(roots, before, check)
+        result.update(journal=cursors, modes=modes)
+        counters["reused"] = 0
         last_dev = None
         for p in roots:
             try:
@@ -226,8 +248,16 @@ def directories(db, snap):
 
 def unpack(row):
     """把压缩目录还原为文件名到元数据的映射。"""
-    return (
-        {f[0]: f for f in json.loads(zlib.decompress(row["body"]))}
-        if row and row["body"]
-        else {}
-    )
+    if not row or not row["body"]:
+        return {}
+    body = json.loads(zlib.decompress(row["body"]))
+    if isinstance(body, list):
+        return {f[0]: f for f in body}
+    aliases = set(body["aliases"])
+    files = {}
+    for f in body["rows"]:
+        if not f[1] & (DIRECTORY | REPARSE):
+            if f[0] in aliases:
+                f[4] = 0
+            files[f[0]] = f
+    return files

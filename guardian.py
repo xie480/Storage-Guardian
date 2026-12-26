@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from actions import apply, consent, plan, selected
+from allocation import reconcile, restricted
 from analysis_core import baseline, classify, records
 from disk import key, local, volumes
 from environment import compliance, worktrees
@@ -20,7 +21,7 @@ from store import CONFIG, connect, event, events, scan, snapshot
 
 COMMANDS = (
     "status scan daily diff largest diagnose candidates report detail keep plan apply "
-    "whitelist worktrees compliance history check backup"
+    "whitelist worktrees compliance history check backup reconcile"
 ).split()
 
 
@@ -156,6 +157,14 @@ def run(a):
             dict(x)
             for x in db.execute("select id,stamp,scope from scans order by id desc")
         ]
+    if cmd == "reconcile":
+        snap = snapshot(db, a.scan)
+        report = reconcile(snap, local(a.args[0]))
+        return (
+            restricted(db, snap, report, local(a.args[1]))
+            if len(a.args) == 2
+            else report
+        )
     if cmd == "check":
         return [
             conn.execute("pragma integrity_check").fetchone()[0]
