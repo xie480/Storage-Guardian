@@ -17,7 +17,7 @@ from analysis_core import baseline, classify, records
 from disk import key, local, volumes
 from environment import compliance, worktrees
 from protection import Protection, add
-from review import duplicate_groups, export, fetch, review
+from review import duplicate_groups, export, fetch, readable_size, review
 from store import CONFIG, connect, event, events, scan, snapshot
 
 COMMANDS = (
@@ -263,7 +263,7 @@ def present(command, data):
                 print(root, volume["error"])
                 continue
             print(
-                f"{root}  可用 {volume['free'] / 2**30:.2f} GiB  已用 {volume['used'] / 2**30:.2f} GiB  总计 {volume['total'] / 2**30:.2f} GiB"
+                f"{root}  可用 {readable_size(volume['free'])}  已用 {readable_size(volume['used'])}  总计 {readable_size(volume['total'])}"
             )
         latest = data["latest"]
         if latest:
@@ -272,11 +272,11 @@ def present(command, data):
             )
     elif command in ("daily", "report"):
         print(
-            f"报告 {data['report']}\n共 {data['count']} 项，保留 {data['retained']} 项。可申请上限 {data['estimate'] / 2**20:.2f} MiB"
+            f"报告 {data['report']}\n共 {data['count']} 项，保留 {data['retained']} 项。可申请上限 {readable_size(data['estimate'])}"
         )
         for entry in data["items"]:
             print(
-                f"\n#{entry['id']} {entry['category']} · {entry['allocated'] / 2**20:.2f} MiB · 风险{entry['risk']}"
+                f"\n#{entry['id']} {entry['category']} · {readable_size(entry['allocated'])} · 风险{entry['risk']}"
             )
             print(entry["path"])
             print(entry["impact"])

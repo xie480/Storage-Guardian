@@ -190,27 +190,48 @@ def fetch(db, kind, digest):
     raise ValueError("不存在该编号")
 
 
+def readable_size(value):
+    """Display bytes in KB, MB, or GB without changing raw data."""
+    if value is None:
+        return "未知"
+    sign = "-" if value < 0 else ""
+    absolute = abs(value)
+    for unit, divisor in (("GB", 2**30), ("MB", 2**20), ("KB", 2**10)):
+        if absolute >= divisor or unit == "KB":
+            if 0 < absolute / divisor < 0.005:
+                return f"{sign}<0.01 {unit}"
+            return f"{sign}{absolute / divisor:,.2f} {unit}"
+
+
+def display_sizes(row):
+    """Format known byte fields; leave counts and IDs unchanged."""
+    fields = {"allocated", "logical", "estimate", "delta", "free", "used", "total"}
+    return {key: readable_size(value) if key in fields and isinstance(value, (int, type(None))) else value
+            for key, value in row.items()}
+
+
 def markdown(report):
     """生成全量中文审核文本，保留数字编号及修改时间。"""
     lines = [
         "# 存储审核 " + report["report"],
+        "1 KB = 1024 bytes; 1 MB = 1024 KB; 1 GB = 1024 MB.",
         "",
         f"快照 {report['scan']} · 共 {report['count']} 项 · 历史保留 {report['retained']} 项",
-        f"可申请永久删除的分配上限 {report['estimate'] / GIB:.3f} GiB，隔离预计释放 0。目录不重复计入。",
-        f"扫描缺口 {report['issues']} 条，未解释字节 {report['gap']}",
+        f"可申请永久删除的分配上限 {readable_size(report['estimate'])}，隔离预计释放 0.00 KB。目录不重复计入。",
+        f"扫描缺口 {report['issues']} 条，未解释容量 { {k: readable_size(v) for k, v in report['gap'].items()} }",
         "最后访问时间不可靠。用途按路径推测，未核查私人内容。",
     ]
     if not report["count"]:
         lines.append("本次可见范围没有候选。")
     lines.append(
-        f"与快照 {report['previous']} 相隔 {report['interval']} 秒，卷已用变化（字节） {report['volumeDelta']}"
+        f"与快照 {report['previous']} 相隔 {report['interval']} 秒，卷已用变化 { {k: readable_size(v) for k, v in report['volumeDelta'].items()} }"
         if report["previous"]
         else "首次基线，无历史变化。"
     )
     for tree in report["worktrees"]:
-        lines.append("    " + json.dumps(tree, ensure_ascii=False))
+        lines.append("    " + json.dumps(display_sizes(tree), ensure_ascii=False))
     for alert in report["alerts"]:
-        lines.append("- " + json.dumps(alert, ensure_ascii=False))
+        lines.append("- " + json.dumps(display_sizes(alert), ensure_ascii=False))
     for row in report["items"]:
         stamp = datetime.fromtimestamp(row["mtime"]).isoformat()
         status = "历史保留" if row["kept"] else "待审核"
@@ -220,9 +241,9 @@ def markdown(report):
                 f"## {row['id']} · {row['category']} · {status} · 风险{row['risk']}",
                 "    " + row["path"],
                 "",
-                f"分配 {row['allocated']:,} B · 修改 {stamp} · 估计上限 {row['estimate']:,} B",
+                f"分配 {readable_size(row['allocated'])} · 修改 {stamp} · 估计上限 {readable_size(row['estimate'])}",
                 f"类型 {row.get('count', '单')} 个文件。{'，'.join(row['evidence'])}。",
-                f"变化 {row['change']} · {row['delta'] if row['delta'] is not None else '未知'} B · {'可申请计划' if row['eligible'] else '仅供审核'}",
+                f"变化 {row['change']} · {readable_size(row['delta'])} · {'可申请计划' if row['eligible'] else '仅供审核'}",
                 f"影响与建议：{row['impact']}。恢复能力{row['recovery']}。",
             ]
         )
