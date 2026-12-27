@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from actions import apply, consent, plan, selected, hello
+from actions import APPROVAL_POLICY, apply, consent, interactive_available, plan, selected
 from allocation import reconcile, restricted
 from references import inspect, References
 from analysis_core import baseline, classify, records
@@ -63,7 +63,7 @@ def summary(s):
 
 
 def whitelist(policy, a):
-    """管理逻辑保护，撤销需单独的用户认证。"""
+    """管理逻辑保护，撤销需单独的本机交互确认。"""
     op, *args = a.args
     with policy:
         policy.execute("begin immediate")
@@ -76,6 +76,8 @@ def whitelist(policy, a):
             p = local(args[0])
             return {"protected": protection.matches(str(p), key(p))}
         if op == "remove" and len(args) == 1:
+            if a.json:
+                raise PermissionError("撤销白名单只允许本人本机交互确认")
             number = int(args[0])
             consent("unprotect", dict(rule=number, details=protection.rules[number]))
             event(policy, "unprotect", number)
@@ -134,8 +136,8 @@ def run(a):
     anchor = local(defaults["data"])
     cmd = a.command
     if cmd == "auth-status":
-        state = hello()
-        return dict(windowsHello=state, available=state == "Available")
+        interactive = interactive_available()
+        return dict(method=APPROVAL_POLICY, interactive=interactive, available=interactive, windowsHelloRequired=False)
     if cmd == "references":
         return inspect(cfg, a.args)
     if cmd == "compliance":

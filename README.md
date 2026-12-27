@@ -15,7 +15,7 @@ Windows 11 · NTFS · Python 3.13+ x64 · SQLite · Git for Windows
 巡检结果保存在本机，可通过中文 CLI 查看，也可导出 Markdown 审核报告和供 Agent 使用的 JSON 清单。
 
 > [!IMPORTANT]
-> **巡检不会自动清理文件。** 查看候选、生成计划和批准执行是独立步骤。删除、隔离改名和移除工作树都需要本人在本机确认具体范围并通过 Windows Hello。
+> **巡检不会自动清理文件。** 查看候选、生成计划和批准执行是独立步骤。删除、隔离改名和移除工作树都需要本人在本机确认具体范围并输入完整确认短语，无需 Windows Hello。
 
 ## 核心能力
 
@@ -80,7 +80,7 @@ python -B guardian.py largest --type growth --top 20
 | 查看工作树状态与独立占用 | `python -B guardian.py worktrees` |
 | 检查存储配置和分页文件 | `python -B guardian.py compliance` |
 | 查看应用引用索引的覆盖情况 | `python -B guardian.py references` |
-| 检查 Windows Hello 是否可用 | `python -B guardian.py auth-status` |
+| 检查当前终端是否支持交互确认 | `python -B guardian.py auth-status` |
 | 查看历史执行记录 | `python -B guardian.py history audit` |
 
 按天比较需要在目标时间点或更早已有同范围快照。完整参数、时间范围、退出码和 JSON 字段见 [CLI 与存储模型](docs/cli.md)。
@@ -134,10 +134,10 @@ python -B guardian.py daily --config .\config.json --json
 1. **查看候选。** 目录与子项可能同时出现，请勿直接累加。报告中的预计释放量是符合计划条件的分配上限，实际结果以执行审计和后续扫描为准。
 2. **决定保留或保护。** 暂时保留可减少重复提醒。白名单按路径和已记录的文件身份保护对象，受保护内容仍计入空间统计。
 3. **生成计划。** 仅绑定明确选定的目标与操作。计划有效期为 10 分钟，隔离改名会使原路径失效，预计释放空间为零。
-4. **本人审批。** 在可信本机终端核对完整计划并通过 Windows Hello。执行前先检查整批目标，再逐项复核身份、白名单、应用引用和文件占用。
+4. **本人审批。** 用户在可信本机终端核对完整计划并手动输入动作与完整摘要，无需 Windows Hello。Agent 不代为输入确认短语。执行前先检查整批目标，再逐项复核身份、白名单、应用引用和文件占用。
 
 > [!WARNING]
-> 当前仅允许符合条件的下载片段、旧 Python 字节码和通过检查的附加工作树进入执行流程。未发现引用不能证明文件已闲置。Windows Hello 不可用时，清理执行和撤销白名单均会被拒绝。
+> 当前仅允许符合条件的下载片段、旧 Python 字节码和通过检查的附加工作树进入执行流程。未发现引用不能证明文件已闲置。新版不再依赖 Windows Hello；计划仍需本人主动交互确认，非交互执行、错误确认、旧审批策略计划和未通过安全复核的候选均会被拒绝。
 >
 > 自动化测试使用模拟操作验证破坏性路径。真实永久删除、隔离改名和工作树移除尚未完成实机验收。操作前请阅读 [安全设计与审批边界](docs/security.md)。
 

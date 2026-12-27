@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from actions import apply, available, guard_file, plan, selected
+from actions import APPROVAL_POLICY, apply, available, consent, guard_file, plan, selected
 from analysis_core import BLOCK, alerts, baseline, classify, records
 from disk import key, local
 from environment import inspect_tree
@@ -189,6 +189,66 @@ class GuardianTests(unittest.TestCase):
             self.assertRaises(PermissionError),
         ):
             apply(self.db, self.policy, self.cfg, obj["plan"])
+
+    def test_interactive_typed_approval(self):
+        """无 Windows Hello 也能由本人在终端按计划确认；执行仍被 Mock。"""
+        obj = self.make_plan()
+        with (
+            patch("sys.stdin.isatty", return_value=True),
+            patch("sys.stdout.isatty", return_value=True),
+            patch("builtins.input", return_value="delete " + obj["plan"]) as ask,
+            patch("actions.operate") as operation,
+        ):
+            apply(self.db, self.policy, self.cfg, obj["plan"])
+            self.assertIn(obj["plan"], ask.call_args.args[0])
+            operation.assert_called_once()
+        self.assertEqual(APPROVAL_POLICY, list(events(self.db, "approved"))[-1]["data"]["method"])
+
+    def test_interactive_rejected_or_cancelled(self):
+        """错误摘要、EOF 和中断都不能批准或执行。"""
+        obj = self.make_plan()
+        for result in ("delete wrong", EOFError(), KeyboardInterrupt()):
+            with (
+                patch("sys.stdin.isatty", return_value=True),
+                patch("sys.stdout.isatty", return_value=True),
+                patch("builtins.input", side_effect=result if isinstance(result, BaseException) else None,
+                      return_value=result),
+                patch("actions.operate") as op,
+                self.assertRaises(PermissionError),
+            ):
+                apply(self.db, self.policy, self.cfg, obj["plan"])
+            op.assert_not_called()
+        self.assertFalse(list(events(self.db, "approved")))
+        self.assertEqual(3, len(list(events(self.db, "denied"))))
+
+    def test_redirected_output(self):
+        """只有输入输出均为交互终端，才允许出现确认提示。"""
+        with (
+            patch("sys.stdin.isatty", return_value=True),
+            patch("sys.stdout.isatty", return_value=False),
+            patch("builtins.input") as ask,
+            self.assertRaises(PermissionError),
+        ):
+            consent("unprotect", {"rule": 1})
+        ask.assert_not_called()
+
+    def test_old_approval_policy(self):
+        """切换策略后旧计划失效，必须重新生成并确认。"""
+        obj = self.make_plan()
+        obj.pop("approvalPolicy")
+        with self.assertRaises(PermissionError):
+            available(self.db, obj)
+
+    def test_auth_status_no_device(self):
+        """只报告当前终端交互能力，JSON 查询不触发确认。"""
+        stream = io.StringIO()
+        with redirect_stdout(stream), patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as ask:
+            self.assertEqual(0, main(["auth-status", "--json"]))
+        data = json.loads(stream.getvalue())["data"]
+        self.assertFalse(data["windowsHelloRequired"])
+        self.assertFalse(data["available"])
+        self.assertEqual(APPROVAL_POLICY, data["method"])
+        ask.assert_not_called()
 
     def test_replay(self):
         """模拟执行后不可重放。"""

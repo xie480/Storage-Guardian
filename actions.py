@@ -21,45 +21,28 @@ from store import event, events
 TTL = 600
 DISPOSITION, RENAME = 4, 3
 RECYCLE = "git-remove"
+APPROVAL_POLICY = "local-interactive-v2"
+
+
+def interactive_available():
+    """检查当前调用是否在可交互终端；不要求额外的 Windows Hello 设备。"""
+    return bool(sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty())
 
 
 def consent(action, details):
-    """展示完整范围并要求本机交互确认及 Windows Hello，当场失败即拒绝。"""
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise PermissionError("仅限本人在交互终端审批")
-    status = hello()
-    if status != "Available":
-        raise PermissionError("Windows Hello 不可用 " + status)
-    digest = fingerprint(details)
+    """核对当前具体范围，由操作者在可信本机终端主动输入完整确认短语。"""
+    if not interactive_available():
+        raise PermissionError("仅限本人在交互终端审批，不接受重定向输入")
+    digest = details["plan"] if "plan" in details else fingerprint(details)
     print(json.dumps(details, indent=2, ensure_ascii=False))
     phrase = action + " " + digest
     print("核对全部路径、引用和备份。永久删除和工作树移除不可撤销。")
-    if input("确认已停用且无引用，请完整输入 " + phrase + "\n") != phrase:
+    try:
+        answer = input("确认已停用且无引用，请完整输入 " + phrase + "\n")
+    except (EOFError, KeyboardInterrupt) as error:
+        raise PermissionError("用户取消或未确认范围") from error
+    if answer != phrase:
         raise PermissionError("未确认范围")
-    if hello(phrase) != "Verified":
-        raise PermissionError("Windows Hello 未验证，禁止执行")
-
-
-def hello(phrase="CheckAvailability"):
-    """从固定系统路径调用 WinRT，默认仅检查可用性，不触发审批。"""
-    system = c.create_unicode_buffer(32768)
-    if not K.GetSystemDirectoryW(system, len(system)):
-        raise c.WinError(c.get_last_error())
-    exe = Path(system.value) / "WindowsPowerShell/v1.0/powershell.exe"
-    result = sp.run(
-        [
-            str(exe),
-            "-NoProfile",
-            "-File",
-            str(Path(__file__).with_name("consent.ps1")),
-            phrase,
-        ],
-        capture_output=True,
-        timeout=120,
-    )
-    if result.returncode:
-        raise PermissionError("Windows Hello 接口失败")
-    return result.stdout.strip().decode("ascii")
 
 
 def selected(report, ids):
@@ -204,6 +187,7 @@ def plan(db, cfg, protection, action, report=None, ids=None, path=None):
         items=rows,
         expires=time.time() + TTL,
         config=fingerprint(cfg),
+        approvalPolicy=APPROVAL_POLICY,
     )
     obj["plan"] = fingerprint(obj)
     event(db, "plan", obj)
@@ -219,7 +203,9 @@ def targets(rows):
 
 
 def available(db, obj):
-    """核对期限、保留决定和单次消费记录。"""
+    """核对审批版本、期限、保留决定和单次消费记录。"""
+    if obj.get("approvalPolicy") != APPROVAL_POLICY:
+        raise PermissionError("旧审批策略的计划已失效，请重新核对并生成新计划")
     if time.time() >= obj["expires"]:
         raise PermissionError("已过期")
     if any(e["data"]["plan"] == obj["plan"] for e in events(db, "approved")):
@@ -285,7 +271,7 @@ def apply(db, policy, cfg, digest):
     except (OSError, EOFError, sp.SubprocessError) as error:
         with db:
             event(db, "denied", dict(plan=digest, reason=type(error).__name__))
-        raise PermissionError(f"本人认证没有通过：{error}") from error
+        raise PermissionError(f"用户交互确认没有通过：{error}") from error
     results = []
     with policy:
         policy.execute("begin immediate")
@@ -294,7 +280,7 @@ def apply(db, policy, cfg, digest):
         with db:
             db.execute("begin immediate")
             available(db, obj)
-            event(db, "approved", dict(plan=digest, method="Windows Hello"))
+            event(db, "approved", dict(plan=digest, method=APPROVAL_POLICY))
         try:
             preflight(obj, protection, cfg)
         except (OSError, ValueError, sp.SubprocessError) as error:

@@ -12,7 +12,7 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 - 引用报告完整摘要和候选序号。查看第 3 项用 detail 3 --report H。说明路径、内容推断、分配、影响、证据和恢复限制。保留用 keep 3 --report H。白名单先 detail 核对身份和路径，由用户明确范围与原因后运行 whitelist add 路径 --scope exact --reason 原因。保护目录树用 tree。不得代用户移除保护。
 
 - 扫描结果的 modes 标记每卷 USN 复用或回退原因，counts.reused 表示复用目录数。已有管理员证据时使用 reconcile 证据目录 二进制索引 --scan N。不得自行开启管理员诊断。引用追踪用 references 路径，核对 workflows、pids 和 errors，未命中不能证明无人使用。
-- 准备计划前调用 auth-status。Windows Hello 不可用时说明执行受阻，不得更换认证手段。审批拒绝记录可查 history denied。
+- auth-status 只报告当前调用终端是否可交互；无需 Windows Hello。Agent 的非交互 JSON 查询不影响准备计划。审批拒绝记录可查 history denied。
 
 ## 计划
 
@@ -20,7 +20,7 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 
 ## 审批
 
-扫描、查看、保留、生成计划和聊天中的“同意”都不能代替本机认证。列出计划摘要、全部路径、操作、预估上限、期限和备份要求。禁止 Agent 调用 apply、输入确认短语、操作认证窗口、写入审批数据库或构造授权。指导本人在本机独立终端逐项核对并完成 Windows Hello。
+扫描、查看、保留、生成计划和聊天中的“同意”均不能代替对具体计划的本机最终确认。列出计划摘要、全部路径、操作、预估上限、期限和备份要求。禁止 Agent 调用 apply、输入确认短语、写入审批数据库或构造授权。指导本人在本机独立终端逐项核对并手动输入对应动作及完整计划摘要；Windows Hello 不再是先决条件。旧审批策略的计划失效，需要重新生成。
 
 ## 执行后
 

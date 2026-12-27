@@ -29,6 +29,6 @@ guardian.db 的 scans 保存范围、采集时间、卷、USN 游标和缺口。
 
 默认按卷尝试 USN 增量。modes 给出实际模式，counts.reused 为免重读条目的目录数。配置 usn 为 false 可强制重新枚举。首次运行、游标过期、日志换代、硬链接变动或不支持的记录会重新枚举该卷范围。仍逐目录验证访问权与身份。USN 不能保证捕获尚未提交的写入。详见[补充验收](incremental.md)。
 
-`references 路径...` 检查配置目录中的 JSON 引用及进程命令行线索。`auth-status` 仅检查 Windows Hello 可用性。`history denied` 查询未通过认证的计划。
+`references 路径...` 检查配置目录中的 JSON 引用及进程命令行线索。`auth-status` 仅报告当前调用是否为交互终端（`method`、`interactive`、`available`、`windowsHelloRequired=false`），不调用 Windows Hello；非交互 JSON 查询不代表用户的独立终端不可用，也不阻止准备计划。`history denied` 查询未完成交互确认的计划。旧审批策略的计划需要重新生成。
 
 空库按 user_version 从 0 初始化至 1，拒绝未来版本。SQLite 写事务串行，锁等待 10 秒。中断后重开由回滚日志恢复，重新扫描，不续跑中断的删除。`check` 应返回两个 ok。`backup` 创建带时间戳的新目录并逐库在线备份，跨库非原子，建议暂停巡检和审批后进行。恢复前核验两库和最新保护事件。禁止直接用旧备份覆盖现有数据。报告和历史不自动淘汰。
