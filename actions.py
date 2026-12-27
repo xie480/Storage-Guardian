@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from analysis_core import BLOCK, PART, classify
-from disk import DELETE, K, READ_ATTR, chain, key, local, opened
+from disk import DELETE, K, READ_ATTR, chain, key, local, opened, verify_handle
 from environment import git, worktrees
 from protection import Protection, inventory
 from review import fetch, fingerprint
@@ -86,27 +86,7 @@ def verified(row, protection, cfg):
     """固定路径及独占文件句柄，拒绝路径别名、共享和占用。"""
     p = local(row["path"])
     with chain(p.parent), opened(p, DELETE | READ_ATTR, 0) as handle:
-        buf = c.create_unicode_buffer(32768)
-        n = K.GetFinalPathNameByHandleW(handle, buf, len(buf), 0)
-        if not n or n >= len(buf) or buf.value != "\\\\?\\" + str(p):
-            raise PermissionError("最终路径不一致")
-        # FileIdInfo 直接从独占句柄取卷号和 128 位身份，避免仅靠路径校验。
-        identity = c.create_string_buffer(24)
-        if not K.GetFileInformationByHandleEx(handle, 18, identity, len(identity)):
-            raise c.WinError(c.get_last_error())
-        volume = int.from_bytes(identity.raw[:8], "little")
-        inode = int.from_bytes(identity.raw[8:], "little")
-        if f"{volume}:{inode}" != row["identity"]:
-            raise PermissionError("句柄身份变化")
-        # 有额外数据流时，原审批范围不足以涵盖所有内容。
-        streams = c.create_string_buffer(65536)
-        if not K.GetFileInformationByHandleEx(handle, 7, streams, len(streams)):
-            raise c.WinError(c.get_last_error())
-        if (
-            int.from_bytes(streams.raw[:4], "little")
-            or c.wstring_at(c.addressof(streams) + 24, 7) != "::$DATA"
-        ):
-            raise PermissionError("存在未审批的附加数据流")
+        verify_handle(handle, p, row["identity"])
         stamp = guard_file(p, row, protection, cfg)
         if row.get("mtime_ns", stamp) != stamp:
             raise PermissionError("计划后文件被修改")

@@ -27,6 +27,7 @@ class References:
         self.errors = []
         self.count = 0
         self.commands = []
+        self.process_names = set()
         for raw in cfg.get("referenceRoots", []):
             root = local(raw)
             try:
@@ -40,6 +41,7 @@ class References:
             self.errors.append(dict(error="进程查询失败"))
         else:
             for proc in processes:
+                self.process_names.add(proc.get("Name", "").lower())
                 cmd = proc.get("CommandLine")
                 if cmd and proc["ProcessId"] != os.getpid():
                     self.commands.append(

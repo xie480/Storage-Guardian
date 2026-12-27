@@ -80,10 +80,13 @@ def chain(path):
         yield
 
 
-def entries(handle, volume):
+def entries(handle, volume, restart=False):
     """从目录句柄分批读取名称、属性、身份、长度、分配和三个时间。"""
     buf = c.create_string_buffer(65536)
-    while K.GetFileInformationByHandleEx(handle, BOTH_INFO, buf, len(buf)):
+    # FileIdBothDirectoryRestartInfo 仅在重新枚举的第一批重置游标。
+    mode = BOTH_INFO + 1 if restart else BOTH_INFO
+    while K.GetFileInformationByHandleEx(handle, mode, buf, len(buf)):
+        mode = BOTH_INFO
         offset = 0
         while True:
             step, _, born, access, modified, _, size, alloc, attrs, n, inode = (
@@ -98,3 +101,34 @@ def entries(handle, volume):
             offset += step
     if c.get_last_error() != 18:
         raise c.WinError(c.get_last_error())
+
+
+def verify_handle(handle, p, expected, directory=False):
+    """核对句柄的最终路径、预期身份及目录或文件数据流，异常时拒绝。"""
+    buf = c.create_unicode_buffer(32768)
+    n = K.GetFinalPathNameByHandleW(handle, buf, len(buf), 0)
+    if not n or n >= len(buf) or buf.value != "\\\\?\\" + str(p):
+        raise PermissionError("最终路径不一致")
+    # FileIdInfo 直接从独占句柄取卷号和 128 位身份，避免仅靠路径校验。
+    identity = c.create_string_buffer(24)
+    if not K.GetFileInformationByHandleEx(handle, 18, identity, len(identity)):
+        raise c.WinError(c.get_last_error())
+    volume = int.from_bytes(identity.raw[:8], "little")
+    inode = int.from_bytes(identity.raw[8:], "little")
+    if f"{volume}:{inode}" != expected:
+        raise PermissionError("句柄身份变化")
+    # 有额外数据流时，原审批范围不足以涵盖所有内容。
+    streams = c.create_string_buffer(65536)
+    if not K.GetFileInformationByHandleEx(handle, 7, streams, len(streams)):
+        # NTFS 无命名流的目录没有默认数据流，查询返回 ERROR_HANDLE_EOF。
+        if directory and c.get_last_error() == 38:
+            return
+        raise c.WinError(c.get_last_error())
+    if directory:
+        if int.from_bytes(streams.raw[4:8], "little"):
+            raise PermissionError("目录附加数据流")
+    elif (
+        int.from_bytes(streams.raw[:4], "little")
+        or c.wstring_at(c.addressof(streams) + 24, 7) != "::$DATA"
+    ):
+        raise PermissionError("存在未审批的附加数据流")
