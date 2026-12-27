@@ -127,7 +127,9 @@ class CacheTests(unittest.TestCase):
 
     def test_junction(self):
         """链接到树外的目录绝不遍历。"""
-        _winapi.CreateJunction(str(self.base), str(self.root / "cc"))
+        target = self.base / "outside"
+        target.mkdir()
+        _winapi.CreateJunction(str(target), str(self.root / "cc"))
         with self.assertRaises((ValueError, OSError)):
             self.report()
 
@@ -188,3 +190,77 @@ class CacheTests(unittest.TestCase):
         )
         with self.assertRaises(PermissionError):
             self.execute(digest)
+
+    def test_expiry(self):
+        """过期计划不会进入操作或写入批准。"""
+        digest = self.prepare()
+        with (
+            patch("actions.time.time", return_value=float("inf")),
+            self.assertRaisesRegex(PermissionError, "过期"),
+        ):
+            self.execute(digest)
+        self.assertFalse(list(events(self.db, "approved")))
+        self.assertTrue(self.file.exists())
+
+    def test_changed_identity(self):
+        """替换为内容及时间相同的新文件也必须拒绝。"""
+        digest = self.prepare()
+        st = self.file.stat()
+        parent = self.file.parent.stat()
+        old = self.base / "original"
+        self.file.rename(old)
+        self.file.write_bytes(old.read_bytes())
+        os.utime(self.file, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.utime(self.file.parent, ns=(parent.st_atime_ns, parent.st_mtime_ns))
+        self.assertIn("error", self.execute(digest))
+        self.assertTrue(self.file.exists())
+
+    def test_late_arrival(self):
+        """删除期间新建的项目文件必须保留，目录非空时停止。"""
+        digest = self.prepare()
+        original = actions.operate
+        project = self.file.parent / "work.aep"
+
+        def inject(handle, item, action):
+            """在首次句柄操作后注入未审批文件，返回原操作结果。"""
+            original(handle, item, action)
+            project.write_bytes(b"new project")
+
+        with patch("actions.operate", side_effect=inject):
+            self.assertIn("error", self.execute(digest))
+        self.assertEqual(project.read_bytes(), b"new project")
+        self.assertTrue(self.root.exists())
+
+    def test_ancestor_link(self):
+        """从联接祖先进入有效缓存根也拒绝。"""
+        alias = self.base / "alias"
+        target = self.base / "outside"
+        target.mkdir()
+        (self.base / "Adobe").rename(target / "Adobe")
+        _winapi.CreateJunction(str(target), str(alias))
+        self.root = alias / "Adobe" / "After Effects" / "Disk Cache"
+        with self.assertRaises((ValueError, OSError)):
+            self.report()
+
+    def test_incomplete_process_query(self):
+        """空进程快照与查询错误都不提供候选。"""
+        for result in ([], {"error": "denied"}):
+            self.ps.return_value = result
+            with self.assertRaises(PermissionError):
+                self.report()
+
+    def test_wrong_root(self):
+        """通用同名目录不能套用 AE 规则。"""
+        target = self.base / "Disk Cache"
+        self.root.rename(target)
+        self.root = target
+        with self.assertRaises(PermissionError):
+            self.report()
+
+    def test_process_path(self):
+        """其他进程命令行引用子项也必须拦截。"""
+        self.ps.return_value = [
+            dict(Name="tool.exe", ProcessId=1, CommandLine=str(self.file))
+        ]
+        with self.assertRaises(PermissionError):
+            self.report()
