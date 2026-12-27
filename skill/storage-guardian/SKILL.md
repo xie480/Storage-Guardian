@@ -14,6 +14,8 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 - 扫描结果的 modes 标记每卷 USN 复用或回退原因，counts.reused 表示复用目录数。已有管理员证据时使用 reconcile 证据目录 二进制索引 --scan N。不得自行开启管理员诊断。引用追踪用 references 路径，核对 workflows、pids 和 errors，未命中不能证明无人使用。
 - auth-status 只报告当前调用终端是否可交互；无需 Windows Hello。Agent 的非交互 JSON 查询不影响准备计划。审批拒绝记录可查 history denied。
 
+用户明确指定缓存目录时，用 preview-cache 规范绝对路径 --json 单独预览。逐项列出 cacheTree 路径、分配和逻辑大小、摘要与重建影响。只支持识别范围内的 Gradle 构建缓存和 AE 磁盘缓存。拒绝时停止，不补选、移动或拆分处理。普通扫描目录不能直接建计划。单目录报告仅支持编号 1 和 delete。
+
 ## 计划
 
 仅对明确指定的当前报告、编号和动作执行 plan 3 5 --report H --action isolate 或 delete。隔离会使原路径失效，永久删除不可恢复。工作树必须单独 plan 绝对路径 --action git-remove。指出路径失效和继续编辑风险。未选、歧义、过期、范围变化均停止，不补选相似对象。
@@ -24,4 +26,4 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 
 ## 执行后
 
-只读取 history approved、history audit 和 status。逐项报告成功、失败、跳过和未决。卷净变化受并发写入影响。不得重放或使用脚本、Git、文件管理器等旁路清理。定时任务只用 daily，详见 references/daily.md。
+只读取 history approved、history audit、目录的 history cache-step 和 status。逐项报告成功、失败、跳过和未决。卷净变化受并发写入影响。不得重放或使用脚本、Git、文件管理器等旁路清理。定时任务只用 daily，详见 references/daily.md。

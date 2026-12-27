@@ -137,9 +137,9 @@ python -B guardian.py daily --config .\config.json --json
 4. **本人审批。** 用户在可信本机终端核对完整计划并手动输入动作与完整摘要，无需 Windows Hello。Agent 不代为输入确认短语。执行前先检查整批目标，再逐项复核身份、白名单、应用引用和文件占用。
 
 > [!WARNING]
-> 当前仅允许符合条件的下载片段、旧 Python 字节码和通过检查的附加工作树进入执行流程。未发现引用不能证明文件已闲置。新版不再依赖 Windows Hello；计划仍需本人主动交互确认，非交互执行、错误确认、旧审批策略计划和未通过安全复核的候选均会被拒绝。
+> 当前仅允许符合条件的下载片段、旧 Python 字节码、[单独预览的 Gradle 或 AE 缓存目录](docs/security.md#整目录缓存)和通过检查的附加工作树进入执行流程。未发现引用不能证明文件已闲置。新版不再依赖 Windows Hello；计划仍需本人主动交互确认，非交互执行、错误确认、旧审批策略计划和未通过安全复核的候选均会被拒绝。
 >
-> 自动化测试使用模拟操作验证破坏性路径。真实永久删除、隔离改名和工作树移除尚未完成实机验收。操作前请阅读 [安全设计与审批边界](docs/security.md)。
+> 目录测试会删除独立生成的合成样本，模拟本人确认。真实用户数据清理、隔离改名和工作树移除尚未完成实机验收。操作前请阅读 [安全设计与审批边界](docs/security.md)。
 
 ## 项目文档
 
@@ -153,7 +153,7 @@ python -B guardian.py daily --config .\config.json --json
 <details>
 <summary><strong>开发验证与停用说明</strong></summary>
 
-在 Windows 上运行测试。测试会在当前源码目录的 `.test-runs` 内创建并保留隔离样本，需要对应目录的写入权限。Ruff 仅用于开发检查。
+在 Windows 上运行测试。缓存目录测试使用 D 盘的 `D:\Codex\StorageGuardian-cache-tests`，其他测试会在当前源码目录的 `.test-runs` 内创建并保留隔离样本，需要对应目录的写入权限。Ruff 仅用于开发检查。
 
 ```powershell
 python -B -m unittest -q

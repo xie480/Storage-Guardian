@@ -11,6 +11,12 @@
 - `report --scan 1 --with-git` 新建或复用同摘要的 Markdown、JSON 和 .items.json。默认返回前 20 项，完整文件不截断。可通过 `--compare 文件1 文件2` 仅对明确指定的文件读取内容比对 SHA-256。daily 自动扫描重点范围、比较上一次同范围记录、枚举关联树、导出报告。Git 是生成报告当时的实时状态。
 - `detail 3 --report H` 与 `keep 3 5 --report H` 使用完整报告摘要 H。保留匹配路径、身份、大小、修改时间及分类。记录一直有效至指纹变化。保护和审批见[安全设计](security.md)。
 
+## 预览一个缓存目录
+
+`preview-cache "D:\示例\Adobe\After Effects\24.0\Disk Cache" --json` 只读取指定目录并保存审核报告。先核对 `items[0].impact` 和 `cacheTree` 中的全部路径、大小与摘要。`size` 表示分配空间，`logicalSize` 表示逻辑长度，原始字节字段仍保留。
+
+使用返回的完整摘要 H 执行 `detail 1 --report H`。决定保留时用 `keep 1 --report H`。明确选择永久删除后才用 `plan 1 --report H --action delete`。生成计划不会删除内容。本人确认和中断处理见[整目录缓存](security.md#整目录缓存)。
+
 ## JSON 契约 v1
 
 追加 --json，stdout 为单个 JSON 对象。成功返回 `{"version":1,"ok":true,"data":...}`，参数或运行错误返回 `{"version":1,"ok":false,"error":{"type":"...","message":"..."}}`。apply 仅限交互终端，不支持 JSON 输入或自动确认。退出码 0 表示命令完成，2 表示参数、数据或执行错误，3 表示权限或审批拒绝，4 表示审计中存在失败，130 表示中断。成功仍需检查 issues、error 与 unknown 状态。
