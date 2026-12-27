@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from analysis_core import BLOCK, PART, classify
+from cache_tree import locked, check_node, children
 from disk import DELETE, K, READ_ATTR, chain, key, local, opened, verify_handle
 from environment import git, worktrees
 from protection import Protection, inventory
@@ -144,6 +145,45 @@ def tree_details(cfg, protection, path):
         )
 
 
+@contextmanager
+def verified_cache(row, action, protection, cfg):
+    """仅允许删除完整的单目录候选，重建证据并返回仍被锁定的对象。"""
+    if action != "delete" or not row["eligible"] or row["kept"]:
+        raise PermissionError("缓存目录只接受未保留的永久删除计划")
+    with locked(row["path"], protection, cfg) as (fresh, handles):
+        if any(row[field] != value for field, value in fresh.items()):
+            raise PermissionError("缓存目录身份、内容或范围变化，请重新预览")
+        yield handles
+
+
+def remove_cache(db, digest, row, handles, protection, cfg, expires):
+    """按审批清单逆序关闭已标记的句柄，每个节点写入独立的开始和完成记录。"""
+    for item in reversed(row["cacheTree"]):
+        path = item["path"]
+        handle, lifetime = handles[path]
+        record = dict(plan=digest, path=path, identity=item["identity"])
+        with db:
+            event(db, "cache-step", record | dict(status="待核对"))
+        p = Path(path)
+        if item["directory"]:
+            # 删除子项会改变父目录时间，仅允许空目录按原句柄删除。
+            if children(handle, p.lstat().st_dev, True):
+                raise PermissionError(f"目录仍有内容，停止 {path}")
+            item = item | dict(mtime_ns=p.lstat().st_mtime_ns)
+        check_node(p, item, handle, protection, cfg)
+        if time.time() >= expires:
+            raise PermissionError("目录执行期间计划过期")
+        operate(handle, item, "delete")
+        lifetime.close()
+        try:
+            p.lstat()
+        except FileNotFoundError:
+            with db:
+                event(db, "cache-step", record | dict(status="原路径已消失"))
+        else:
+            raise PermissionError(f"路径仍存在或已重建，停止 {path}")
+
+
 def plan(db, cfg, protection, action, report=None, ids=None, path=None):
     """绑定审核版本、动作、目标及期限，生成只读计划。"""
     if action == RECYCLE:
@@ -155,12 +195,20 @@ def plan(db, cfg, protection, action, report=None, ids=None, path=None):
             raise ValueError("只接受报告编号和文件编号")
         rows = selected(fetch(db, "review", report), ids)
         for row in rows:
+            if "cacheTree" in row:
+                if len(rows) != 1:
+                    raise ValueError("缓存目录必须单独审批")
+                if any(e["data"] == row["token"] for e in events(db, "keep")):
+                    raise PermissionError("已保留")
+                with verified_cache(row, action, protection, cfg):
+                    continue
             with verified(row, protection, cfg) as (_, stamp):
                 row["mtime_ns"] = stamp
                 if action == "isolate":
                     row["destination"] = row["path"] + ".sg-held-" + row["token"][:12]
                     row["estimate"] = 0
-    References(cfg).require_clear(targets(rows))
+    if "cacheTree" not in rows[0]:
+        References(cfg).require_clear(targets(rows))
     obj = dict(
         action=action,
         report=report,
@@ -195,9 +243,12 @@ def available(db, obj):
         raise PermissionError("已保留")
 
 
-def execute_one(row, action, cfg, protection, expires):
+def execute_one(row, action, cfg, protection, expires, db, digest):
     """复核后执行单项，只有 Git 可以移除登记的工作树。"""
-    if action == RECYCLE:
+    if "cacheTree" in row:
+        with verified_cache(row, action, protection, cfg) as handles:
+            remove_cache(db, digest, row, handles, protection, cfg, expires)
+    elif action == RECYCLE:
         fresh = tree_details(cfg, protection, row["path"])
         if fingerprint(fresh) != fingerprint(row):
             raise PermissionError("Git 或路径清单变化")
@@ -219,8 +270,14 @@ def execute_one(row, action, cfg, protection, expires):
 def preflight(obj, protection, cfg):
     """先复核整批授权范围，防止后续项目已失效却先处理前项。"""
     rows = obj["items"]
-    References(cfg).require_clear(targets(rows))
+    if "cacheTree" not in rows[0]:
+        References(cfg).require_clear(targets(rows))
     for row in rows:
+        if "cacheTree" in row:
+            if len(rows) != 1:
+                raise PermissionError("缓存目录必须单独审批")
+            with verified_cache(row, obj["action"], protection, cfg):
+                continue
         if obj["action"] == RECYCLE:
             if len(rows) != 1 or fingerprint(
                 tree_details(cfg, protection, row["path"])
@@ -282,11 +339,14 @@ def apply(db, policy, cfg, digest):
                 try:
                     if time.time() >= obj["expires"]:
                         raise PermissionError("已过期")
-                    References(cfg).require_clear(targets([row]))
+                    if "cacheTree" not in row:
+                        References(cfg).require_clear(targets([row]))
                     if time.time() >= obj["expires"]:
                         raise PermissionError("复核期间计划过期")
                     before = shutil.disk_usage(row["path"]).free
-                    execute_one(row, obj["action"], cfg, protection, obj["expires"])
+                    execute_one(
+                        row, obj["action"], cfg, protection, obj["expires"], db, digest
+                    )
                     entry["status"] = "操作已返回"
                     entry["freeDelta"] = (
                         shutil.disk_usage(Path(row["path"]).anchor).free - before

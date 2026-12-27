@@ -1,0 +1,190 @@
+"""目录清理回归，仅操作 D 盘独立合成目录和内存库。"""
+
+import _winapi
+import gzip
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import actions
+from cache_tree import preview
+from protection import Protection, add
+from store import connect, event, events
+
+TEST_BASE = Path(r"D:\Codex\StorageGuardian-cache-tests")
+
+
+class CacheTests(unittest.TestCase):
+    """使用真实 NTFS 句柄和模拟确认验证计划边界，保留失败现场。"""
+
+    def setUp(self):
+        """独立创建样本、进程快照和两份空库。"""
+        TEST_BASE.mkdir(parents=True, exist_ok=True)
+        self.base = Path(tempfile.mkdtemp(dir=TEST_BASE))
+        self.root = self.base / "Adobe" / "After Effects" / "Disk Cache"
+        self.file = self.root / "ab" / ("a" * 32 + ".aecache")
+        self.file.parent.mkdir(parents=True)
+        self.file.write_bytes(b"x" * 8192)
+        self.cfg = {"rules": {}}
+        self.db = connect(":memory:")
+        self.policy = connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.addCleanup(self.policy.close)
+        self.ps = self.enterContext(
+            patch(
+                "references.powershell", return_value=[dict(Name="System", ProcessId=4)]
+            )
+        )
+        self.enterContext(patch("actions.consent"))
+
+    def report(self):
+        """返回当前合成样本报告，包含真实身份和全部内容摘要。"""
+        with self.db:
+            return preview(self.db, self.cfg, Protection(self.policy), str(self.root))
+
+    def prepare(self, report=None, action="delete"):
+        """按指定报告和动作创建单项计划并返回摘要。"""
+        report = report or self.report()
+        with self.db:
+            return actions.plan(
+                self.db,
+                self.cfg,
+                Protection(self.policy),
+                action,
+                report["report"],
+                [1],
+            )["plan"]
+
+    def execute(self, digest):
+        """只对本测试在内存库生成的合成计划调用执行层，返回审计行。"""
+        self.assertTrue(self.root.is_relative_to(self.base))
+        return actions.apply(self.db, self.policy, self.cfg, digest)[0]
+
+    def test_real_delete(self):
+        """真实删除多层合成缓存并检查消费与逐项审计。"""
+        report = self.report()
+        row = report["items"][0]
+        self.assertEqual(
+            [str(self.root), str(self.file.parent), str(self.file)],
+            [i["path"] for i in row["cacheTree"]],
+        )
+        self.assertEqual("8.00 KB", row["logicalSize"])
+        digest = self.prepare(report)
+        self.assertNotIn("error", self.execute(digest))
+        self.assertFalse(self.root.exists())
+        self.assertEqual(6, len(list(events(self.db, "cache-step"))))
+        with self.assertRaisesRegex(PermissionError, "重放"):
+            self.execute(digest)
+
+    def test_gradle(self):
+        """真实删除符合构建缓存格式的合成 gzip 文件。"""
+        self.root = self.base / ".gradle" / "caches" / "build-cache-1"
+        self.root.mkdir(parents=True)
+        (self.root / ("a" * 32)).write_bytes(gzip.compress(b"sample"))
+        self.assertNotIn("error", self.execute(self.prepare()))
+        self.assertFalse(self.root.exists())
+
+    def test_protect(self):
+        """计划后新增精确保护时，同级文件也完整保留。"""
+        sibling = self.file.with_name("b" * 32 + ".aecache")
+        sibling.write_bytes(b"other")
+        digest = self.prepare()
+        with self.policy:
+            add(self.policy, str(self.file), "exact", "保留")
+        self.assertIn("白名单", self.execute(digest)["error"])
+        self.assertTrue(sibling.exists())
+        with self.assertRaises(PermissionError):
+            self.report()
+
+    def test_content(self):
+        """长度及时间还原后仍能根据摘要识别改写。"""
+        digest = self.prepare()
+        st = self.file.stat()
+        self.file.write_bytes(b"y" * st.st_size)
+        os.utime(self.file, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertIn("变化", self.execute(digest)["error"])
+
+    def test_add(self):
+        """新增缓存也超出授权，禁止扩大范围。"""
+        digest = self.prepare()
+        (self.root / ("f" * 32 + ".aecache")).write_bytes(b"new")
+        self.assertIn("error", self.execute(digest))
+        self.assertTrue(self.file.exists())
+
+    def test_lock(self):
+        """普通读取占用阻止操作。"""
+        digest = self.prepare()
+        with self.file.open("rb"):
+            self.assertIn("error", self.execute(digest))
+
+    def test_hardlink(self):
+        """缓存文件在树外有第二路径时拒绝。"""
+        os.link(self.file, self.base / "other")
+        with self.assertRaises(PermissionError):
+            self.report()
+
+    def test_junction(self):
+        """链接到树外的目录绝不遍历。"""
+        _winapi.CreateJunction(str(self.base), str(self.root / "cc"))
+        with self.assertRaises((ValueError, OSError)):
+            self.report()
+
+    def test_directory_stream(self):
+        """拒绝目录上的额外数据流。"""
+        with open(str(self.root) + ":extra", "xb") as stream:
+            stream.write(b"private")
+        with self.assertRaises(PermissionError):
+            self.report()
+
+    def test_mixed(self):
+        """遇到项目文件拒绝整棵树。"""
+        (self.root / "project.aep").touch()
+        with self.assertRaises(PermissionError):
+            self.report()
+
+    def test_empty(self):
+        """空目录没有可验证的缓存内容。"""
+        self.root = self.base / "Adobe" / "After Effects" / "24.0" / "Disk Cache"
+        self.root.mkdir(parents=True)
+        with self.assertRaises(PermissionError):
+            self.report()
+
+    def test_running(self):
+        """没有命令行路径的应用进程也会拦截。"""
+        digest = self.prepare()
+        self.ps.return_value = [dict(Name="AfterFX.exe", ProcessId=10)]
+        self.assertIn("运行", self.execute(digest)["error"])
+
+    def test_keep(self):
+        """计划后保留以及试图隔离目录都不能执行。"""
+        report = self.report()
+        with self.assertRaises(PermissionError):
+            self.prepare(report, "isolate")
+        digest = self.prepare(report)
+        with self.db:
+            event(self.db, "keep", report["items"][0]["token"])
+        with self.assertRaises(PermissionError):
+            self.execute(digest)
+
+    def test_interrupted(self):
+        """第一项完成后第二项失败，记录未决路径并禁止重放。"""
+        digest = self.prepare()
+        original = actions.operate
+
+        def fail_directory(handle, item, action):
+            """对文件透传真实句柄操作，遇到目录注入错误。"""
+            if item["directory"]:
+                raise OSError("模拟故障")
+            original(handle, item, action)
+
+        with patch("actions.operate", side_effect=fail_directory):
+            self.assertIn("模拟故障", self.execute(digest)["error"])
+        self.assertTrue(self.root.exists())
+        self.assertFalse(self.file.exists())
+        self.assertEqual(
+            "待核对", list(events(self.db, "cache-step"))[-1]["data"]["status"]
+        )
+        with self.assertRaises(PermissionError):
+            self.execute(digest)

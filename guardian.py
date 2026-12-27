@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from actions import APPROVAL_POLICY, apply, consent, interactive_available, plan, selected
+from cache_tree import preview
 from allocation import reconcile, restricted
 from references import inspect, References
 from analysis_core import baseline, classify, records
@@ -21,7 +22,7 @@ from review import duplicate_groups, export, fetch, readable_size, review
 from store import CONFIG, connect, event, events, scan, snapshot
 
 COMMANDS = (
-    "status scan daily diff largest diagnose candidates report detail keep plan apply "
+    "preview-cache status scan daily diff largest diagnose candidates report detail keep plan apply "
     "whitelist worktrees compliance history check backup reconcile references auth-status"
 ).split()
 
@@ -129,7 +130,7 @@ def run(a):
     cfg = defaults | (
         json.loads(a.config.read_text(encoding="utf-8-sig")) if a.config else {}
     )
-    if a.command in ("apply", "plan"):
+    if a.command in ("apply", "plan", "preview-cache"):
         for field in ("referenceRoots", "reviewExclude"):
             cfg[field] = list(dict.fromkeys(defaults[field] + cfg[field]))
     home = local(cfg["data"])
@@ -150,6 +151,14 @@ def run(a):
         raise PermissionError("已有数据但策略库缺失，先恢复白名单备份")
     db = connect(home / "guardian.db")
     policy = connect(anchor / "policy.db")
+    if cmd == "preview-cache":
+        if len(a.args) != 1 or a.action or a.report:
+            raise ValueError("缓存预览只接受一个准确的绝对目录路径")
+        with policy, db:
+            policy.execute("begin immediate")
+            protection = Protection(policy)
+            protection.refresh(policy)
+            return preview(db, cfg, protection, a.args[0])
     if cmd == "whitelist":
         return whitelist(policy, a)
     if cmd == "status":
