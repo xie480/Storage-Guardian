@@ -41,7 +41,7 @@ Windows 11 · NTFS · Python 3.13+ x64 · SQLite · Git for Windows
 python -B guardian.py --help
 ```
 
-首次运行前请核对 [默认配置](config.example.json)。示例使用 D 盘存放数据、E 盘存放项目。普通巡检可使用标准用户权限，无法读取的路径会记入扫描缺口。
+首次运行前请核对 [默认配置](config.example.json)。示例使用 D 盘存放数据、E 盘存放项目。其他电脑应在首次运行前按实际磁盘修改解压目录内的示例配置，包括策略库固定数据根；开始记录后不要随意更改策略库路径，迁移须先备份快照及白名单。普通巡检可使用标准用户权限，无法读取的路径会记入扫描缺口。
 
 ### 2. 建立基线并查看报告
 
@@ -153,7 +153,7 @@ python -B guardian.py daily --config .\config.json --json
 <details>
 <summary><strong>开发验证与停用说明</strong></summary>
 
-在 Windows 上运行测试。测试会在 `D:\Codex\StorageGuardian\tests` 创建并保留样本，需要对应目录的写入权限。Ruff 仅用于开发检查。
+在 Windows 上运行测试。测试会在当前源码目录的 `.test-runs` 内创建并保留隔离样本，需要对应目录的写入权限。Ruff 仅用于开发检查。
 
 ```powershell
 python -B -m unittest -q
@@ -164,3 +164,7 @@ ruff format --check --no-cache .
 Storage Guardian 不安装常驻服务。停止使用时，停用已配置的调度任务和 Skill 即可。安装器不会自动清理仓库、历史快照、测试样本或白名单库。移除这些内容前请先备份并逐项确认。
 
 </details>
+
+## 许可证
+
+本项目原创软件和文档采用 [MIT License](LICENSE)。第三方资料、依赖及标识的授权边界见 [NOTICE.md](NOTICE.md)。

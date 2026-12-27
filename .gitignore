@@ -10,3 +10,5 @@ reports/
 .env
 .venv/
 doc/
+
+.test-runs/

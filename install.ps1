@@ -17,5 +17,7 @@ New-Item -ItemType Directory -Path $target | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'skill\storage-guardian\SKILL.md') -Destination $target
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'skill\storage-guardian\references') -Destination $target -Recurse
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'config.example.json') -Destination $target
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination $target
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NOTICE.md') -Destination $target
 [IO.File]::WriteAllText((Join-Path $target 'cli.txt'),$cli)
 Write-Output $target

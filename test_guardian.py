@@ -20,7 +20,7 @@ from protection import Protection, add
 from review import duplicate_groups, fetch, review
 from store import CONFIG, connect, event, events, scan, snapshot
 
-ROOT = Path("D:/Codex/StorageGuardian/tests") / str(time.time_ns())
+ROOT = Path(__file__).resolve().parent / ".test-runs" / str(time.time_ns())
 
 
 class GuardianTests(unittest.TestCase):
@@ -37,6 +37,7 @@ class GuardianTests(unittest.TestCase):
         self.addCleanup(self.policy.close)
         self.addCleanup(self.db.close)
         self.cfg = json.loads(CONFIG.read_text())
+        self.cfg["data"] = str(ROOT / "test-data")
         self.cfg["pauseMs"] = 0
         self.cfg["reviewExclude"] = []
         self.cfg["referenceRoots"] = []
@@ -343,8 +344,11 @@ class GuardianTests(unittest.TestCase):
     def test_json(self):
         """JSON 拒绝自动审批并保留版本字段。"""
         stream = io.StringIO()
+        config = self.root / "fixture-config.json"
+        config.write_text(json.dumps(self.cfg), encoding="utf8")
         with (
             redirect_stdout(stream),
+            patch("guardian.CONFIG", config),
             patch("guardian.connect", return_value=self.db),
             patch.object(Path, "mkdir"),
         ):

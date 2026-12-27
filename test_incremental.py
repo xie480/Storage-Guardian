@@ -23,12 +23,13 @@ class JournalTests(unittest.TestCase):
 
     def test_live(self):
         """新增和原地追加后，增量结果与强制重读一致。"""
-        root = Path("D:/Codex/StorageGuardian/tests") / str(time.time_ns())
+        root = Path(__file__).resolve().parent / ".test-runs" / str(time.time_ns())
         (root / "nested").mkdir(parents=True)
         (root / "other").mkdir()
         p = root / "nested" / "sample"
         p.write_bytes(b"first")
         cfg = json.loads(CONFIG.read_text())
+        cfg["data"] = str(root / ".test-data")
         db = connect(":memory:")
         self.addCleanup(db.close)
         scan(db, cfg, [root])
