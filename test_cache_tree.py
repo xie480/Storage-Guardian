@@ -118,6 +118,25 @@ class CacheTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.report()
 
+    def test_directory_index_shrinks_on_real_delete(self):
+        """大量真实 NTFS 子目录移除后，根目录索引收缩不影响已授权删除。"""
+        for number in range(193):
+            bucket = self.root / f"{number:02x}"
+            if bucket == self.file.parent:
+                continue
+            bucket.mkdir()
+            (bucket / (f"{number:032x}" + ".aecache")).write_bytes(b"cache")
+        report = self.report()
+        root_before = report["items"][0]["cacheTree"][0]
+        self.assertGreater(root_before["logical"], 0, "需要实际占用索引的 NTFS 目录")
+        result = self.execute(self.prepare(report))
+        self.assertNotIn("error", result)
+        self.assertFalse(self.root.exists())
+        self.assertEqual(
+            2 * len(report["items"][0]["cacheTree"]),
+            len(list(events(self.db, "cache-step"))),
+        )
+
     def test_gradle(self):
         """真实删除符合构建缓存格式的合成 gzip 文件。"""
         self.root = self.base / ".gradle" / "caches" / "build-cache-1"

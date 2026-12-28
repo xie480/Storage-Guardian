@@ -166,10 +166,12 @@ def remove_cache(db, digest, row, handles, protection, cfg, expires):
             event(db, "cache-step", record | dict(status="待核对"))
         p = Path(path)
         if item["directory"]:
-            # 删除子项会改变父目录时间，仅允许空目录按原句柄删除。
+            # 删除子项会改变父目录时间和 NTFS 索引逻辑大小。
+            # 仅对原句柄已核实为空的目录刷新这两个预期变化字段。
             if children(handle, p.lstat().st_dev, True):
                 raise PermissionError(f"目录仍有内容，停止 {path}")
-            item = item | dict(mtime_ns=p.lstat().st_mtime_ns)
+            st = p.lstat()
+            item = item | dict(mtime_ns=st.st_mtime_ns, logical=st.st_size)
         check_node(p, item, handle, protection, cfg)
         if time.time() >= expires:
             raise PermissionError("目录执行期间计划过期")
