@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import actions
-from cache_tree import preview
+from cache_tree import AE, GRADLE, preview, valid_child
 from protection import Protection, add
 from store import connect, event, events
 
@@ -77,6 +77,46 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(6, len(list(events(self.db, "cache-step"))))
         with self.assertRaisesRegex(PermissionError, "重放"):
             self.execute(digest)
+
+    def test_adobe_named_caches(self):
+        """真实命名的 ICV/LCV 合成缓存可预览，旧格式继续被识别。"""
+        uuid = "ab000000-1111-2222-3333-444444444444"
+        icv = self.file.parent / f"{uuid}.ADBE ICV.F123456.{'A' * 12}.aecache"
+        lcv = self.file.parent / f"{uuid}.ADBE LCV.F123456.{'A+' * 46}.aecache"
+        for path in (icv, lcv):
+            path.write_bytes(b"synthetic cache")
+        files = {
+            Path(item["path"]).name
+            for item in self.report()["items"][0]["cacheTree"]
+            if not item["directory"]
+        }
+        self.assertEqual({self.file.name, icv.name, lcv.name}, files)
+
+    def test_adobe_name_rejections(self):
+        """未知类型、长度、分片、后缀及 Gradle 路径仍不放行。"""
+        uuid = "ab000000-1111-2222-3333-444444444444"
+        names = (
+            f"{uuid}.ADBE ICV.F123456.{'A' * 11}.aecache",
+            f"{uuid}.ADBE LCV.F123456.{'A' * 12}.aecache",
+            f"{uuid}.ADBE XYZ.F123456.{'A' * 12}.aecache",
+            f"{uuid}.ADBE ICV.F123456.{'A' * 12}.aep",
+            f"{uuid}.ADBE ICV.F123456.{'A' * 12}.aecache.bak",
+            f"{uuid}.ADBE ICV.F123456.{'A' * 12}.aecache:private",
+            f"{uuid}.ADBE ICV.invalid.{'A' * 12}.aecache",
+            "anything.aecache",
+        )
+        for name in names:
+            with self.subTest(name=name):
+                self.assertFalse(valid_child(AE, self.file.parent / name, False))
+        good = f"{uuid}.ADBE ICV.F123456.{'A' * 12}.aecache"
+        self.assertFalse(valid_child(AE, self.root / "ff" / good, False))
+        self.assertFalse(valid_child(AE, self.root / good, False))
+        self.assertFalse(valid_child(GRADLE, self.file.parent / good, False))
+        wrong = self.root / "ff" / good
+        wrong.parent.mkdir()
+        wrong.write_bytes(b"not a supported cache location")
+        with self.assertRaises(PermissionError):
+            self.report()
 
     def test_gradle(self):
         """真实删除符合构建缓存格式的合成 gzip 文件。"""

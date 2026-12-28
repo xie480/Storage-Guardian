@@ -45,6 +45,13 @@ IMPACT = {
 BUFFER_SIZE = 1024 * 1024
 UNSAFE_ATTRIBUTES = 0x1 | 0x2 | 0x4 | 0x400 | 0x1000 | 0x4000
 MAX_DEPTH = 8
+# AE 26.5 的真实命名：UUID、缓存类型、版本标识与定长编码键；
+# 保守匹配已验证的 ICV/LCV 两种格式，不放宽为任意 .aecache 文件。
+ADBE_CACHE_NAME = re.compile(
+    r"(?P<uuid>[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
+    r"\.ADBE (?:ICV\.[0-9a-fA-F]{7}\.[A-Za-z0-9+_-]{12}"
+    r"|LCV\.[0-9a-fA-F]{7}\.[A-Za-z0-9+_-]{92})\.aecache"
+)
 EXCLUDED_PARTS = {
     part
     for parts, label, _ in RULES
@@ -77,7 +84,11 @@ def valid_child(kind, p, directory):
         return not directory and re.fullmatch("[0-9a-f]{32}", p.name)
     if directory:
         return re.fullmatch("[0-9a-fA-F]{1,64}", p.name)
-    return re.fullmatch(r"[0-9a-fA-F-]{16,128}\.aecache", p.name)
+    if re.fullmatch(r"[0-9a-fA-F-]{16,128}\.aecache", p.name):
+        return True
+    match = ADBE_CACHE_NAME.fullmatch(p.name)
+    # 新格式的文件必须位于 UUID 前两位对应的十六进制分片中。
+    return bool(match and p.parent.name.lower() == match["uuid"][:2].lower())
 
 
 def content(handle, kind, size):
