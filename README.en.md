@@ -1,8 +1,8 @@
 <div align="center">
 
-# Storage Guardian
+<h1 align="center">Storage Guardian</h1>
 
-[简体中文](README.md) | **English**
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 **Local disk inspection and cleanup review for Windows developers and AI coding agents**
 

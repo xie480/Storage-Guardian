@@ -1,8 +1,8 @@
 <div align="center">
 
-**简体中文** | [English](README.en.md)
+<h1 align="center">Storage Guardian · 存储管家</h1>
 
-# Storage Guardian · 存储管家
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 **面向 Windows 开发者与 AI Coding Agent 的本地磁盘巡检与清理审核工具**
 
