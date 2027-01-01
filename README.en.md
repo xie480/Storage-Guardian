@@ -78,12 +78,17 @@ Run these commands at the repository root. Add `--json` to query and inspection 
 | Scan only a specified directory | `python -B guardian.py scan "D:\Codex"` |
 | View existing snapshots and their scan scopes | `python -B guardian.py history` |
 | Compare changes over the past 7 days | `python -B guardian.py diff --days 7` |
+| Compare drive trends for the previous complete calendar week | `python -B guardian.py weekly` |
+| Compare rolling 7-day trends from the latest snapshot | `python -B guardian.py weekly --rolling` |
+| Compare drive trends for the previous complete calendar month | `python -B guardian.py monthly` |
 | View large directories in the current snapshot | `python -B guardian.py largest --type dir` |
 | Check worktree status and exclusive disk usage | `python -B guardian.py worktrees` |
 | Check storage configuration and paging files | `python -B guardian.py compliance` |
 | Check application reference-index coverage | `python -B guardian.py references` |
 | Check whether the current terminal supports interactive confirmation | `python -B guardian.py auth-status` |
 | View historical execution records | `python -B guardian.py history audit` |
+
+Weekly and monthly reports read completed historical volume snapshots directly, showing each drive's total, used and free space, net growth, percentage changes, and evidence coverage. They help uncover the cumulative impact of small increases. Missing boundary observations are disclosed with the actual observation interval; replaced volumes and changed capacity are shown separately. Directory-level evidence comes only from existing comparable-scope observations. Reports do not scan, modify the database or allowlist, or request cleanup. Add `--json` for the stable report ID and Markdown text.
 
 Day-based comparisons require a snapshot of the same scope at or before the target time. See [CLI and storage model](docs/cli.md) for full parameters, time ranges, exit codes, and JSON fields.
 
