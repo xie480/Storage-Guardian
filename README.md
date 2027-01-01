@@ -78,12 +78,17 @@ python -B guardian.py largest --type growth --top 20
 | 只扫描指定目录 | `python -B guardian.py scan "D:\Codex"` |
 | 查看已有快照及其扫描范围 | `python -B guardian.py history` |
 | 对比最近 7 天的变化 | `python -B guardian.py diff --days 7` |
+| 查看上一完整自然周的各卷趋势 | `python -B guardian.py weekly` |
+| 查看最新快照向前滚动 7 日趋势 | `python -B guardian.py weekly --rolling` |
+| 查看上一完整自然月的各卷趋势 | `python -B guardian.py monthly` |
 | 查看当前快照中的大目录 | `python -B guardian.py largest --type dir` |
 | 查看工作树状态与独立占用 | `python -B guardian.py worktrees` |
 | 检查存储配置和分页文件 | `python -B guardian.py compliance` |
 | 查看应用引用索引的覆盖情况 | `python -B guardian.py references` |
 | 检查当前终端是否支持交互确认 | `python -B guardian.py auth-status` |
 | 查看历史执行记录 | `python -B guardian.py history audit` |
+
+周报、月报直接读取已完成的历史卷快照，列出每盘总容量、已用、余量及净增长、百分比和证据覆盖，便于识别连续微小增长造成的累计占用。缺少边界快照会显示实际观测区间与不足，换盘及容量调整单独标注；目录增长仅基于同范围已有快照。报告不扫描、不修改业务库或白名单，也不是清理申请。追加 `--json` 可取得稳定报告摘要与 Markdown 文本。
 
 按天比较需要在目标时间点或更早已有同范围快照。完整参数、时间范围、退出码和 JSON 字段见 [CLI 与存储模型](docs/cli.md)。
 

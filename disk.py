@@ -26,6 +26,14 @@ def volumes():
         if K.GetDriveTypeW(root) == 3:
             try:
                 result[root] = shutil.disk_usage(root)._asdict()
+                # Capture identity in every new volume observation (older snapshots remain readable).
+                name = c.create_unicode_buffer(1024)
+                if K.GetVolumeNameForVolumeMountPointW(root, name, len(name)):
+                    result[root]["volumeId"] = name.value
+                try:
+                    result[root]["volumeSerial"] = os.stat(root).st_dev
+                except OSError:
+                    pass
             except OSError as error:
                 result[root] = {"error": str(error)}
     return result

@@ -7,10 +7,18 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from actions import APPROVAL_POLICY, apply, consent, interactive_available, plan, selected
+from actions import (
+    APPROVAL_POLICY,
+    apply,
+    consent,
+    interactive_available,
+    plan,
+    selected,
+)
 from cache_tree import preview
 from allocation import reconcile, restricted
 from references import inspect, References
@@ -18,11 +26,12 @@ from analysis_core import baseline, classify, records
 from disk import key, local, volumes
 from environment import compliance, worktrees
 from protection import Protection, add
+from periodic import read_database, report as period_report
 from review import duplicate_groups, export, fetch, readable_size, review
 from store import CONFIG, connect, event, events, scan, snapshot
 
 COMMANDS = (
-    "preview-cache status scan daily diff largest diagnose candidates report detail keep plan apply "
+    "preview-cache status scan daily weekly monthly diff largest diagnose candidates report detail keep plan apply "
     "whitelist worktrees compliance history check backup reconcile references auth-status"
 ).split()
 
@@ -43,6 +52,9 @@ def parse(argv):
     parser.add_argument("--scan", type=int)
     parser.add_argument("--old", type=int)
     parser.add_argument("--days", type=int)
+    parser.add_argument(
+        "--rolling", action="store_true", help="weekly 使用最近快照向前滚动7日"
+    )
     parser.add_argument("--since", type=datetime.fromisoformat)
     parser.add_argument("--until", type=datetime.fromisoformat)
     parser.add_argument("--top", type=int, default=20)
@@ -134,11 +146,44 @@ def run(a):
         for field in ("referenceRoots", "reviewExclude"):
             cfg[field] = list(dict.fromkeys(defaults[field] + cfg[field]))
     home = local(cfg["data"])
-    anchor = local(defaults["data"])
     cmd = a.command
+    if cmd in ("weekly", "monthly"):
+        if (
+            a.args
+            or a.scan
+            or a.old
+            or a.days
+            or a.since
+            or a.all
+            or a.quick
+            or a.with_git
+            or a.under
+            or a.type
+            or a.action
+            or a.report
+            or a.compare
+            or (cmd == "monthly" and a.rolling)
+        ):
+            raise ValueError(
+                "周/月报告仅接受 --until、--config、--json；weekly 可选 --rolling"
+            )
+        with closing(read_database(home / "guardian.db")) as db:
+            return period_report(
+                db,
+                "rolling7" if a.rolling else "week" if cmd == "weekly" else "month",
+                a.until,
+            )
+    if a.rolling:
+        raise ValueError("--rolling 仅用于 weekly")
+    anchor = local(defaults["data"])
     if cmd == "auth-status":
         interactive = interactive_available()
-        return dict(method=APPROVAL_POLICY, interactive=interactive, available=interactive, windowsHelloRequired=False)
+        return dict(
+            method=APPROVAL_POLICY,
+            interactive=interactive,
+            available=interactive,
+            windowsHelloRequired=False,
+        )
     if cmd == "references":
         return inspect(cfg, a.args)
     if cmd == "compliance":
@@ -281,6 +326,8 @@ def present(command, data):
             print(
                 f"最近快照 #{latest['id']}  {datetime.fromtimestamp(latest['stamp'])}  缺口 {latest['issues']} 条"
             )
+    elif command in ("weekly", "monthly"):
+        print(data["markdownText"])
     elif command in ("daily", "report"):
         print(
             f"报告 {data['report']}\n共 {data['count']} 项，保留 {data['retained']} 项。可申请上限 {readable_size(data['estimate'])}"

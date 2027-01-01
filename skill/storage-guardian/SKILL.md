@@ -8,6 +8,7 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 ## 查看
 
 - C 盘突然变满时运行 status、history。找同范围 C 盘基线，需要刷新时运行 scan C:\ 并用返回的数字执行 diff --scan N、largest --scan N --type growth、report --scan N。交代基线时间、卷变化、未解释差额和不可读数。近一周用 diff --days 7，缺历史就明确说无法回推。
+- 用户关注缓慢长期增长时，使用 weekly --json、weekly --rolling --json 或 monthly --json 读取真实周期卷报告。自然周/月是上一完整周期；滚动以最新快照向前7日。汇报每盘总容量、已用、余量及净增长、百分比，说明真实时间、覆盖及身份、容量变化。目录归因仅使用同范围实际观察并明确不足；不得将周期增长当成可删除空间。重复报告按 reportId 去重，不触发额外扫描或修改白名单。
 - 只看上次用 history --scan N。大目录用 largest --under 绝对路径 --type dir。扫描可清理项用 scan --quick 和 report --scan N。工作树用 worktrees，检查 merged、exclusive、changes、locked、pids 和目标 HEAD。迁移检查用 compliance。
 - 引用报告完整摘要和候选序号。查看第 3 项用 detail 3 --report H。说明路径、内容推断、分配、影响、证据和恢复限制。保留用 keep 3 --report H。白名单先 detail 核对身份和路径，由用户明确范围与原因后运行 whitelist add 路径 --scope exact --reason 原因。保护目录树用 tree。不得代用户移除保护。
 
@@ -26,4 +27,4 @@ description: Windows 存储巡检、C 盘增长归因、清理候选审核、Git
 
 ## 执行后
 
-只读取 history approved、history audit、目录的 history cache-step 和 status。逐项报告成功、失败、跳过和未决。卷净变化受并发写入影响。不得重放或使用脚本、Git、文件管理器等旁路清理。定时任务只用 daily，详见 references/daily.md。
+只读取 history approved、history audit、目录的 history cache-step 和 status。逐项报告成功、失败、跳过和未决。卷净变化受并发写入影响。不得重放或使用脚本、Git、文件管理器等旁路清理。定时任务只用 daily 采集及 weekly/monthly 只读周期汇报，详见 references/daily.md。
